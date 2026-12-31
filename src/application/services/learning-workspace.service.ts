@@ -8,6 +8,7 @@ import { criteriaForActivity } from '../domain/activity-rubric';
 import { chooseTodayActions } from '../domain/today-policy';
 import type { QuestionBundleProvider } from '../contracts/masterme.service';
 import type { SupportedLocale } from '../domain/material';
+import { mergeAnswerAssistance } from '../domain/assessment';
 
 export class LearningWorkspaceService {
   public constructor(
@@ -16,6 +17,9 @@ export class LearningWorkspaceService {
     private readonly questions?: QuestionBundleProvider,
   ) {}
 
+  public conceptVisibility(ownerId: string, materialId: string) { return this.repository.conceptVisibility(ownerId, materialId); }
+  public hiddenConceptIds(ownerId: string) { return this.repository.hiddenConceptIds(ownerId); }
+  public setConceptVisibility(ownerId: string, conceptId: string, hidden: boolean) { return this.repository.setConceptVisibility(ownerId, conceptId, hidden); }
   public outline(ownerId: string, materialId: string) { return this.repository.outline(ownerId, materialId); }
   public questionBank(ownerId: string, materialId: string) { return this.repository.questionBank(ownerId, materialId); }
   public async focusedDrill(ownerId: string, materialId: string, conceptId?: string, requestedLocale?: SupportedLocale): Promise<FocusedDrillPreview> {
@@ -92,6 +96,7 @@ export class LearningWorkspaceService {
   }
   public contestEvidence(ownerId: string, evidenceId: string, reason: string) { return this.repository.contestEvidence(ownerId, evidenceId, reason); }
   public async recordEvidence(ownerId: string, input: EvidenceInput) {
+    input = { ...input, ...mergeAnswerAssistance(input) };
     const conceptName = await this.repository.evidenceConceptName(ownerId, input.materialId, input.conceptId);
     return this.repository.recordEvidence(ownerId, input, suggestNextAction({
       status: input.status,
@@ -101,6 +106,7 @@ export class LearningWorkspaceService {
     }));
   }
   public async evaluateActivity(ownerId: string, input: ActivityInput) {
+    input = { ...input, ...mergeAnswerAssistance(input) };
     if (!this.assessment) throw new ConflictError('Avaliação indisponível.');
     if (input.reviewId && input.activityType !== 'RETENTION') throw new ConflictError('Uma revisão exige atividade de retomada.');
     if (input.attemptContext === 'DRILL' && input.activityType !== 'APPLICATION') throw new ConflictError('Uma prática focada exige atividade de aplicação.');

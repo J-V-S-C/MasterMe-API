@@ -7,6 +7,9 @@ import { makeBillingFactory } from './factories/billing.factory';
 import { makeMasterMeFactory } from './factories/masterme.factory';
 import { makeIngestionFactory } from './factories/ingestion.factory';
 import { makeLearningWorkspaceFactory } from './factories/learning-workspace.factory';
+import { makeInstructionFactory } from './factories/instruction.factory';
+import { makeStudyMemoryFactory } from './factories/study-memory.factory';
+import { makeReaderCompanionFactory } from './factories/reader-companion.factory';
 
 export const startApi = (environment: Environment): void => {
   const pool = new Pool({ connectionString: environment.DATABASE_URL, max: environment.DATABASE_POOL_MAX });
@@ -28,13 +31,17 @@ export const startApi = (environment: Environment): void => {
   if (environment.INFINITEPAY_HANDLE) reconciler.start(60_000, reportFailure);
   const ingestion = makeIngestionFactory(pool, environment);
   const study = makeMasterMeFactory(pool, environment, metrics, billing.service, ingestion.service);
+  const workspace = makeLearningWorkspaceFactory(pool, study.gateway, study.service);
   const app = createApp({
     study: study.controller,
     ingestion: ingestion.controller,
     pool,
     billing: billing.controller,
     paymentsEnabled: Boolean(environment.INFINITEPAY_HANDLE),
-    workspace: makeLearningWorkspaceFactory(pool, study.gateway, study.service).controller,
+    workspace: workspace.controller,
+    instruction: makeInstructionFactory(pool, study.structuredClient, study.gateway, workspace.repository, ingestion.service).controller,
+    memory: makeStudyMemoryFactory(pool, study.gateway, (ownerId) => workspace.service.hiddenConceptIds(ownerId), environment.STUDY_REVIEW_DAILY_LIMIT).controller,
+    reader: makeReaderCompanionFactory(pool, study.structuredClient, (materialId, ownerId) => ingestion.service.repairPdfIndex(materialId, ownerId)).controller,
     metrics,
     metricsToken: environment.METRICS_BEARER_TOKEN,
     dbTimeoutMs: environment.OBSERVABILITY_DB_TIMEOUT_MS,

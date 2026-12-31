@@ -6,9 +6,25 @@ import {
   CreateMaterialBodySchema,
   CreatePracticeProjectBodySchema,
   UploadMaterialBodySchema,
+  StudyGuidanceBodySchema,
 } from './http.schema';
 
 const id = '11111111-1111-4111-8111-111111111111';
+
+describe('study guidance boundary', () => {
+  test.each([1, 2, 3])('accepts explicit guidance level %i', (level) => {
+    expect(StudyGuidanceBodySchema.parse({ level })).toEqual({ level });
+  });
+
+  test.each([undefined, null, '1', 0, 4, 1.5])('rejects invalid guidance level %j', (level) => {
+    expect(StudyGuidanceBodySchema.safeParse({ level }).success).toBeFalse();
+  });
+
+  test('rejects client-supplied content and assistance metadata', () => {
+    expect(StudyGuidanceBodySchema.safeParse({ level: 1, solutionRevealed: false }).success).toBeFalse();
+    expect(StudyGuidanceBodySchema.safeParse({ level: 1, prompt: 'Replace the saved question.' }).success).toBeFalse();
+  });
+});
 
 describe('practice HTTP schemas', () => {
   test.each([1, 2, 3, 4, 5])('accepts confidence %i', (value) =>

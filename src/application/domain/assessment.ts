@@ -57,6 +57,48 @@ export interface AnswerAssistance {
   solutionRevealed: boolean;
 }
 
+export interface GuidancePassage {
+  text: string;
+  sourceQuote: string;
+}
+
+export type GuidanceLevel = 1 | 2 | 3;
+
+export interface StudyGuidance {
+  hints: GuidancePassage[];
+  workedExample: {
+    steps: GuidancePassage[];
+    conclusion: string;
+  };
+}
+
+/** Assistance cannot become independent merely by omitting its boolean flag. */
+export function mergeAnswerAssistance(...records: Partial<AnswerAssistance>[]): AnswerAssistance {
+  const hintsUsed = [...new Set(records.flatMap((record) => record.hintsUsed ?? []))];
+  const solutionRevealed = records.some((record) => record.solutionRevealed === true);
+  const declaredLevel = Math.max(0, ...records.map((record) => record.assistanceLevel ?? 0));
+  const assisted = solutionRevealed || declaredLevel > 0 || hintsUsed.length > 0 || records.some((record) => record.assisted === true);
+  return {
+    assisted,
+    assistanceLevel: solutionRevealed ? 4 : Math.max(declaredLevel, assisted ? 1 : 0),
+    hintsUsed,
+    solutionRevealed,
+  };
+}
+
+export function guidanceAssistance(level: GuidanceLevel): AnswerAssistance {
+  return mergeAnswerAssistance({
+    assisted: true,
+    assistanceLevel: level === 3 ? 4 : level,
+    hintsUsed: [
+      'study-guidance-v1:hint-1',
+      ...(level >= 2 ? ['study-guidance-v1:hint-2'] : []),
+      ...(level === 3 ? ['study-guidance-v1:worked-answer'] : []),
+    ],
+    solutionRevealed: level === 3,
+  });
+}
+
 export const independentAssistance: AnswerAssistance = Object.freeze({
   assisted: false,
   assistanceLevel: 0,

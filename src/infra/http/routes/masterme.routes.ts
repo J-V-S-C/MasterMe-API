@@ -10,6 +10,7 @@ import {
   IdParamsSchema,
   LocaleBodySchema,
   MaterialKindBodySchema,
+  StudyGuidanceBodySchema,
   UploadMaterialBodySchema,
 } from '../../../schemas/http.schema';
 import multer from 'multer';
@@ -101,6 +102,8 @@ export const createMasterMeRouter = (
         'POST /api/concepts/:id/sessions',
         'GET /api/concepts/:id/sessions',
         'GET /api/sessions/:id',
+        'GET /api/sessions/:id/guidance',
+        'POST /api/sessions/:id/guidance',
         'POST /api/sessions/:id/answers',
         'POST /api/sessions/:id/edge-case',
         'POST /api/sessions/:id/edge-case/answers',
@@ -176,6 +179,17 @@ export const createMasterMeRouter = (
     '/sessions/:id',
     validateRequest({ params: IdParamsSchema }),
     controller.getSession,
+  );
+  router.post(
+    '/sessions/:id/guidance',
+    aiBurstRateLimit,
+    validateRequest({ params: IdParamsSchema, body: StudyGuidanceBodySchema }),
+    controller.revealStudyGuidance,
+  );
+  router.get(
+    '/sessions/:id/guidance',
+    validateRequest({ params: IdParamsSchema }),
+    controller.getStudyGuidance,
   );
   router.post(
     '/sessions/:id/answers',

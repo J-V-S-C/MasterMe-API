@@ -37,12 +37,14 @@ import {
   type EditorialUnit,
 } from '../parsers/editorial-structure';
 import { extractPdfDocument, MAX_PDF_PAGES } from '../parsers/poppler-pdf';
+import { extractEpubDocument } from '../parsers/epub-parser';
 import { classifyProviderError } from '../llm/gemini-structured.client';
 import { ExtractionReductionError } from '../llm/gemini.gateway';
-export { extractPdfDocument, MAX_PDF_PAGES };
+export { extractPdfDocument, extractEpubDocument, MAX_PDF_PAGES };
 
 const allowed = new Map([
   ['application/pdf', 'PDF'],
+  ['application/epub+zip', 'EPUB'],
   ['text/plain', 'TXT'],
   ['text/markdown', 'MARKDOWN'],
   ['text/x-markdown', 'MARKDOWN'],
@@ -246,19 +248,18 @@ const textFromFile = async (
   mime: string,
   data: Buffer,
 ): Promise<{ text: string; units: EditorialUnit[] }> => {
-  if (mime !== 'application/pdf') {
-    const text = new TextDecoder('utf-8', { fatal: true }).decode(data).trim();
-    return {
+  if (mime === 'application/pdf') return extractPdfDocument(data);
+  if (mime === 'application/epub+zip') return extractEpubDocument(data);
+  const text = new TextDecoder('utf-8', { fatal: true }).decode(data).trim();
+  return {
+    text,
+    units: deriveEditorialUnits(
       text,
-      units: deriveEditorialUnits(
-        text,
-        mime === 'text/markdown' || mime === 'text/x-markdown'
-          ? 'MARKDOWN'
-          : 'TXT',
-      ),
-    };
-  }
-  return extractPdfDocument(data);
+      mime === 'text/markdown' || mime === 'text/x-markdown'
+        ? 'MARKDOWN'
+        : 'TXT',
+    ),
+  };
 };
 
 export class IngestionService {
@@ -465,7 +466,7 @@ export class IngestionService {
     if (!kind)
       throw new AppError(
         'INVALID_FILE',
-        'Envie um PDF, Markdown ou TXT válido.',
+        'Envie um PDF, EPUB, Markdown ou TXT válido.',
       );
     if (file.size > MAX_UPLOAD_BYTES)
       throw new AppError(
@@ -512,7 +513,7 @@ export class IngestionService {
       client = await this.pool.connect();
       await client.query('BEGIN');
       await client.query(
-        'INSERT INTO study_materials (id,title,content,locale,created_at,source_type,original_filename,mime_type,storage_key,processing_status,owner_id,material_kind) VALUES ($1,$2,$3,$4,now(),$5,$6,$7,$8,$9,$10,$11)',
+        'INSERT INTO study_materials (id,title,content,locale,created_at,source_type,original_filename,mime_type,storage_key,processing_status,processed_at,owner_id,material_kind) VALUES ($1,$2,$3,$4,now(),$5,$6,$7,$8,$9,now(),$10,$11)',
         [
           id,
           materialTitle,
@@ -522,7 +523,7 @@ export class IngestionService {
           file.originalname,
           file.mimetype,
           storageKey,
-          'PENDING',
+          'READY',
           ownerId,
           materialKind,
         ],
@@ -544,18 +545,13 @@ export class IngestionService {
             unit.order,
           ],
         );
-      const jobId = randomUUID();
-      await client.query(
-        'INSERT INTO processing_jobs (id,material_id,type) VALUES ($1,$2,$3)',
-        [jobId, id, 'EXTRACT'],
-      );
       await client.query(
         "WITH inserted AS (INSERT INTO activity_events (type,payload,owner_id) VALUES ($1,$2,$3) RETURNING id) SELECT id,pg_notify('masterme_activity',$3::text) FROM inserted",
-        ['material.queued', JSON.stringify({ materialId: id, jobId }), ownerId],
+        ['material.ready', JSON.stringify({ materialId: id }), ownerId],
       );
       commitAttempted = true;
       await client.query('COMMIT');
-      return { id, title: materialTitle, status: 'PENDING' };
+      return { id, title: materialTitle, status: 'READY' };
     } catch (error: unknown) {
       if (commitAttempted) {
         // A COMMIT error leaves the connection in an unknown state. Discard it
@@ -568,7 +564,7 @@ export class IngestionService {
             [id],
           );
           if (confirmed.rows[0])
-            return { id, title: materialTitle, status: 'PENDING' };
+            return { id, title: materialTitle, status: 'READY' };
         } catch {
           console.error(
             JSON.stringify({

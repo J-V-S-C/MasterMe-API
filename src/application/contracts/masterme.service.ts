@@ -1,6 +1,14 @@
 import type { Concept, ConceptConfidence } from '../domain/concept';
 import type { ConceptPerformance, MasterMeQuestion, StudySession } from '../domain/assessment';
 import type { QuestionBundle } from '../domain/assessment';
+import type { AnswerAssistance, GuidanceLevel, GuidancePassage, StudyGuidance } from '../domain/assessment';
+
+export interface StudyGuidanceView {
+  level: GuidanceLevel;
+  hints: GuidancePassage[];
+  workedExample: StudyGuidance['workedExample'] | null;
+  assistance: AnswerAssistance;
+}
 
 export interface QuestionBundleProvider {
   getQuestionBundle(conceptId: string, variant?: number, ownerId?: string, locale?: SupportedLocale): Promise<QuestionBundle>;

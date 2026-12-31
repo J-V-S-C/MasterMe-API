@@ -16,7 +16,7 @@ export function makeMasterMeService(
   billing: BillingService,
 ) {
   const repository = new PostgresMasterMeRepository(pool);
-  const gateway = new GeminiMasterMeGateway(new GeminiStructuredClient(
+  const structuredClient = new GeminiStructuredClient(
     environment,
     async (event, ownerId) => {
       metrics.recordAi(event);
@@ -24,9 +24,10 @@ export function makeMasterMeService(
     },
     undefined,
     (ownerId, operation) => billing.reserveCredits(ownerId, operation),
-  ), environment.EXTRACTION_MAX_CONCEPTS);
+  );
+  const gateway = new GeminiMasterMeGateway(structuredClient, environment.EXTRACTION_MAX_CONCEPTS);
   const service = new MasterMeService(repository, gateway);
-  return { service, gateway };
+  return { service, gateway, structuredClient };
 }
 
 export function makeMasterMeFactory(
@@ -36,7 +37,7 @@ export function makeMasterMeFactory(
   billing: BillingService,
   ingestion?: IngestionService,
 ) {
-  const { service, gateway } = makeMasterMeService(pool, environment, metrics, billing);
+  const { service, gateway, structuredClient } = makeMasterMeService(pool, environment, metrics, billing);
   const controller = new MasterMeController(service, environment.AI_DAILY_REQUEST_LIMIT, ingestion);
-  return { service, controller, gateway };
+  return { service, controller, gateway, structuredClient };
 }

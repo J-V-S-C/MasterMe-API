@@ -11,6 +11,10 @@
     "validate": "bun run generate && bun run typecheck && bun run test",
     "validate:dependencies": "bun audit --production",
     "validate:guardrails": "bun test scripts/quality-guardrails.test.ts",
+    "eval:pdf": "bun scripts/eval-pdf-reliability.ts",
+    "eval:ai": "bun --env-file=.env.development --env-file=.env scripts/eval-ai-reliability.ts",
+    "eval:promptfoo": "PROMPTFOO_DISABLE_TELEMETRY=1 bun --bun --env-file=.env.development --env-file=.env promptfoo eval -c evals/promptfooconfig.yaml",
+    "eval:promptfoo:view": "PROMPTFOO_DISABLE_TELEMETRY=1 bun --bun promptfoo view",
     "migrate": "bun migrate.ts"
   },
   "dependencies": {
@@ -34,11 +38,14 @@
     "@types/pg": "^8.23.1",
     "@types/swagger-ui-express": "^4.1.8",
     "prisma": "7.10.0",
+    "promptfoo": "^0.128.0",
     "typescript": "^5.9.3"
   },
   "overrides": {
     "proxy-addr": "^2.0.8",
-    "mysql2": "^3.24.4",
-    "deepmerge-ts": "^8.0.2"
+    "mysql2": "^3.27.0",
+    "deepmerge-ts": "^8.0.2",
+    "ws": "^8.23.0",
+    "effect": "^3.22.6"
   }
 }

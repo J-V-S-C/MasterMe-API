@@ -19,6 +19,13 @@ import type { BillingController } from '../controllers/billing.controller';
 import { createBillingRouter } from './routes/billing.routes';
 import { createLearningWorkspaceRouter } from './routes/learning-workspace.routes';
 import type { LearningWorkspaceController } from '../controllers/learning-workspace.controller';
+import type { InstructionController } from '../controllers/instruction.controller';
+import { createInstructionRouter } from './routes/instruction.routes';
+import type { StudyMemoryController } from '../controllers/study-memory.controller';
+import { createStudyMemoryRouter } from './routes/study-memory.routes';
+import type { ReaderCompanionController } from '../controllers/reader-companion.controller';
+import { createReaderCompanionRouter } from './routes/reader-companion.routes';
+import { createFeedbackRouter } from './routes/feedback.routes';
 import {
   metricsHandler,
   readinessHandler,
@@ -31,13 +38,16 @@ export type AppDependencies = {
   billing?: BillingController;
   paymentsEnabled?: boolean;
   workspace?: LearningWorkspaceController;
+  instruction?: InstructionController;
+  memory?: StudyMemoryController;
+  reader?: ReaderCompanionController;
   metrics?: MetricsRegistry;
   metricsToken?: string;
   dbTimeoutMs?: number;
   security?: readonly [RequestHandler, RequestHandler, RequestHandler];
 };
 
-export const createApp = ({ study, ingestion, pool, billing, paymentsEnabled = true, workspace, metrics: suppliedMetrics, metricsToken, dbTimeoutMs = 1_000, security }: AppDependencies): Express => {
+export const createApp = ({ study, ingestion, pool, billing, paymentsEnabled = true, workspace, instruction, memory, reader, metrics: suppliedMetrics, metricsToken, dbTimeoutMs = 1_000, security }: AppDependencies): Express => {
   const masterMeSecurity = security ?? (pool ? [authenticate, bindAiUsageOwner, authorizeResource(pool)] as const : undefined);
   if (!masterMeSecurity) throw new Error('The API requires an authorization pool or explicit security middleware.');
   const app = express();
@@ -89,6 +99,8 @@ export const createApp = ({ study, ingestion, pool, billing, paymentsEnabled = t
       req.path === '/events' ||
       req.path === '/ai-usage/today' ||
       req.path === '/processing/overview' ||
+      req.path.endsWith('/guidance') ||
+      req.path.endsWith('/concept-visibility') ||
       req.path.endsWith('/status');
     if ((req.method === 'GET' || req.method === 'HEAD') && !volatile) {
       res.set('cache-control', 'private, max-age=0, must-revalidate');
@@ -101,6 +113,10 @@ export const createApp = ({ study, ingestion, pool, billing, paymentsEnabled = t
       '/api/billing',
       createBillingRouter(billing, authenticate, paymentsEnabled),
     );
+  if (reader) app.use('/api/reader', createReaderCompanionRouter(reader, security?.[0]));
+  if (pool) app.use('/api/feedback', createFeedbackRouter(pool, security?.[0]));
+  if (memory) app.use('/api/learning', createStudyMemoryRouter(memory, security?.[0]));
+  if (instruction) app.use('/api/learning', createInstructionRouter(instruction, security?.[0]));
   if (workspace)
     app.use(
       '/api/learning',

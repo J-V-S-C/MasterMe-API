@@ -32,6 +32,10 @@ model users {
   evidence_contestations     evidence_contestations[]
   activity_requests          activity_requests[]
   review_schedules           review_schedules[]
+  study_card_schedules       study_card_schedules[]
+  study_card_reveals         study_card_reveals[]
+  study_card_reviews         study_card_reviews[]
+  study_card_generations     study_card_generations[]
 
   @@schema("auth")
 }
@@ -241,6 +245,7 @@ model concepts {
   kind                 String               @db.VarChar(16)
   source_excerpt       String
   source_offset        Int?
+  visibility_key       String?
   fundamental_premises Json
   edge_cases           Json
   prerequisite_ids     Json
@@ -354,6 +359,9 @@ model study_materials {
   learning_evidence        learning_evidence[]
   study_plan_materials     study_plan_materials[]
   review_schedules         review_schedules[]
+  concept_visibility_preferences concept_visibility_preferences[]
+  study_cards              study_cards[]
+  study_card_generations   study_card_generations[]
 
   @@unique([id, owner_id], map: "study_materials_id_owner_id_key")
   @@index([owner_id, created_at(sort: Desc)], map: "study_materials_owner_created_idx")
@@ -399,6 +407,7 @@ model material_units {
   study_materials      study_materials        @relation(fields: [material_id], references: [id], onDelete: Cascade)
   study_tasks          study_tasks[]
   processing_job_units processing_job_units[]
+  study_cards          study_cards[]
 
   @@unique([material_id, ordinal])
   @@schema("public")
@@ -473,6 +482,19 @@ model concept_cards {
   @@schema("public")
 }
 
+/// Owner-scoped study preferences; history remains attached to original concepts.
+model concept_visibility_preferences {
+  owner_id       String @db.Uuid
+  material_id    String @db.Uuid
+  visibility_key String
+  hidden         Boolean @default(false)
+  updated_at     DateTime @default(now()) @db.Timestamptz(6)
+  study_materials study_materials @relation(fields: [material_id, owner_id], references: [id, owner_id], onDelete: Cascade, map: "concept_visibility_material_owner_fkey")
+
+  @@id([owner_id, material_id, visibility_key])
+  @@schema("public")
+}
+
 model learning_goals {
   id          String        @id @db.Uuid
   owner_id    String        @db.Uuid
@@ -524,6 +546,8 @@ model study_tasks {
   unit_id           String?             @db.Uuid
   review_id         String?             @db.Uuid
   project_id        String?             @db.Uuid
+  link_snapshot     Json                @default("{}")
+  revision          Int                 @default(1)
   title             String
   description       String              @default("")
   activity_type     String
@@ -625,6 +649,7 @@ model learning_objectives {
   created_at        DateTime            @default(now()) @db.Timestamptz(6)
   concepts          concepts            @relation(fields: [concept_id, material_id], references: [id, material_id], onDelete: Cascade, map: "learning_objectives_concept_material_fkey")
   question_versions question_versions[]
+  review_schedules review_schedules[]
 
   @@unique([concept_id, material_id], map: "learning_objectives_concept_material_key")
   @@unique([id, material_id], map: "learning_objectives_id_material_key")
@@ -664,6 +689,8 @@ model review_schedules {
   review_count      Int                 @default(0)
   status            String              @default("SCHEDULED")
   last_evidence_id  String?             @db.Uuid
+  objective_id      String?             @db.Uuid
+  policy_version    String              @default("objective-review-v1")
   created_at        DateTime            @default(now()) @db.Timestamptz(6)
   updated_at        DateTime            @default(now()) @db.Timestamptz(6)
   users             users               @relation(fields: [owner_id], references: [id], onDelete: Cascade)
@@ -671,8 +698,10 @@ model review_schedules {
   concepts          concepts            @relation(fields: [concept_id], references: [id], onDelete: Cascade)
   learning_evidence learning_evidence[]
   study_tasks       study_tasks[]
+  learning_objectives learning_objectives? @relation(fields: [objective_id], references: [id], onDelete: SetNull, onUpdate: NoAction)
 
   @@unique([owner_id, concept_id, activity_type], map: "review_schedules_owner_concept_activity_key")
+  @@unique([owner_id, objective_id, activity_type], map: "review_schedules_owner_objective_key", where: raw("(objective_id IS NOT NULL)"))
   @@index([owner_id, status, due_at], map: "review_schedules_due_idx")
   @@schema("public")
 }
@@ -732,5 +761,184 @@ model material_file_deletions {
   run_after   DateTime @default(now()) @db.Timestamptz(6)
   created_at  DateTime @default(now()) @db.Timestamptz(6)
 
+  @@schema("public")
+}
+
+/// Immutable typed instructional payload with monotonic guidance and request leases.
+model instruction_questions {
+  id                    String    @id @db.Uuid
+  owner_id              String    @db.Uuid
+  material_id           String    @db.Uuid
+  concept_id            String    @db.Uuid
+  request_id            String    @db.Uuid
+  input_hash            String    @db.Char(64)
+  context               Json
+  purpose               String
+  difficulty            String
+  prompt_version        String    @default("instruction-v1")
+  content               Json?
+  guidance_level        Int       @default(0) @db.SmallInt
+  generation_token      String?   @db.Uuid
+  generation_expires_at DateTime? @db.Timestamptz(6)
+  answer_token          String?   @db.Uuid
+  answer_expires_at     DateTime? @db.Timestamptz(6)
+  created_at            DateTime  @default(now()) @db.Timestamptz(6)
+
+  @@unique([owner_id, request_id])
+  @@unique([id, owner_id])
+  @@index([owner_id, concept_id, created_at(sort: Desc)], map: "instruction_questions_concept_idx")
+  @@schema("public")
+}
+
+model instruction_answer_metadata {
+  evidence_id String @id @db.Uuid
+  owner_id    String @db.Uuid
+  material_id String @db.Uuid
+  question_id String @db.Uuid
+  confidence  Int?   @db.SmallInt
+
+  @@schema("public")
+}
+
+/// A reassessment appends a judgment; it never updates learning_evidence.
+model assessment_revisions {
+  id                String    @id @db.Uuid
+  owner_id          String    @db.Uuid
+  material_id       String    @db.Uuid
+  evidence_id       String    @db.Uuid
+  request_id        String    @db.Uuid
+  input_hash        String    @db.Char(64)
+  reason            String
+  evaluator_version String    @default("instruction-reassessment-v1")
+  evaluation        Json?
+  lease_token       String?   @db.Uuid
+  lease_expires_at  DateTime? @db.Timestamptz(6)
+  created_at        DateTime  @default(now()) @db.Timestamptz(6)
+
+  @@unique([owner_id, request_id])
+  @@index([owner_id, evidence_id, created_at], map: "assessment_revisions_evidence_idx")
+  @@schema("public")
+}
+
+/// Current editable card head; versions, reveals and ratings remain separate.
+/// The current-version foreign key is deferred by migration 041.
+model study_cards {
+  id String @id @db.Uuid
+  owner_id String @db.Uuid
+  material_id String @db.Uuid
+  unit_id String? @db.Uuid
+  unit_required Boolean @default(false)
+  state String
+  version Int
+  created_at DateTime @default(now()) @db.Timestamptz(6)
+  updated_at DateTime @default(now()) @db.Timestamptz(6)
+  study_materials study_materials @relation(fields: [material_id, owner_id], references: [id, owner_id], onDelete: Cascade, onUpdate: NoAction)
+  material_units material_units? @relation(fields: [unit_id], references: [id], onDelete: SetNull, onUpdate: NoAction)
+  versions study_card_versions[] @relation("CardVersions")
+  current_version study_card_versions @relation("CardCurrentVersion", fields: [id, version], references: [card_id, version], onDelete: NoAction, onUpdate: NoAction, map: "study_cards_current_version_fkey")
+  schedule study_card_schedules?
+  reveals study_card_reveals[]
+  reviews study_card_reviews[]
+
+  @@unique([id, owner_id, material_id])
+  @@index([owner_id, material_id, state], map: "study_cards_owner_material_idx")
+  @@schema("public")
+}
+
+model study_card_versions {
+  card_id String @db.Uuid
+  owner_id String @db.Uuid
+  material_id String @db.Uuid
+  version Int
+  state String
+  type String
+  prompt String
+  answer String
+  source_excerpt String
+  source_offset Int
+  source_version String? @db.Uuid
+  content_hash String @db.Char(64)
+  generator_version String
+  created_at DateTime @default(now()) @db.Timestamptz(6)
+  card study_cards @relation("CardVersions", fields: [card_id, owner_id, material_id], references: [id, owner_id, material_id], onDelete: Cascade, onUpdate: NoAction)
+  current_cards study_cards[] @relation("CardCurrentVersion")
+  reveals study_card_reveals[]
+  reviews study_card_reviews[]
+
+  @@id([card_id, version])
+  @@index([material_id, content_hash], map: "study_card_versions_material_hash_idx")
+  @@schema("public")
+}
+
+model study_card_schedules {
+  card_id String @id @db.Uuid
+  owner_id String @db.Uuid
+  due_at DateTime @db.Timestamptz(6)
+  interval_days Int @default(1)
+  review_count Int @default(0)
+  status String
+  policy_version String @default("card-self-rating-v1")
+  updated_at DateTime @default(now()) @db.Timestamptz(6)
+  card study_cards @relation(fields: [card_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  users users @relation(fields: [owner_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@index([owner_id, status, due_at], map: "study_card_schedules_due_idx")
+  @@schema("public")
+}
+
+model study_card_reveals {
+  id String @id @db.Uuid
+  owner_id String @db.Uuid
+  card_id String @db.Uuid
+  card_version Int
+  request_id String @db.Uuid
+  typed_answer String?
+  created_at DateTime @default(now()) @db.Timestamptz(6)
+  card study_cards @relation(fields: [card_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  version study_card_versions @relation(fields: [card_id, card_version], references: [card_id, version], onDelete: Cascade, onUpdate: NoAction)
+  users users @relation(fields: [owner_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  review study_card_reviews?
+
+  @@unique([owner_id, request_id])
+  @@index([card_id, created_at], map: "study_card_reveals_card_idx")
+  @@schema("public")
+}
+
+model study_card_reviews {
+  id String @id @db.Uuid
+  owner_id String @db.Uuid
+  card_id String @db.Uuid
+  card_version Int
+  reveal_id String @unique @db.Uuid
+  request_id String @db.Uuid
+  rating String
+  interval_days Int
+  due_at DateTime @db.Timestamptz(6)
+  policy_version String
+  created_at DateTime @default(now()) @db.Timestamptz(6)
+  card study_cards @relation(fields: [card_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  version study_card_versions @relation(fields: [card_id, card_version], references: [card_id, version], onDelete: Cascade, onUpdate: NoAction)
+  reveal study_card_reveals @relation(fields: [reveal_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  users users @relation(fields: [owner_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@unique([owner_id, request_id])
+  @@index([owner_id, created_at], map: "study_card_reviews_owner_created_idx")
+  @@schema("public")
+}
+
+model study_card_generations {
+  owner_id String @db.Uuid
+  request_id String @db.Uuid
+  input_hash String @db.Char(64)
+  status String
+  lease_token String @db.Uuid
+  lease_expires_at DateTime @db.Timestamptz(6)
+  card_ids String[] @default([]) @db.Uuid
+  material_id String? @db.Uuid
+  created_at DateTime @default(now()) @db.Timestamptz(6)
+  users users @relation(fields: [owner_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  study_materials study_materials? @relation(fields: [material_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@id([owner_id, request_id])
   @@schema("public")
 }

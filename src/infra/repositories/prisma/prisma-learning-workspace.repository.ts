@@ -13,9 +13,68 @@ import type { SuggestionDecision } from '../../../application/contracts/learning
 import { decideReview } from '../../../application/domain/review-policy';
 import type { TodayAction } from '../../../application/domain/today-policy';
 import { MAX_QUESTION_VARIANT } from '../../../application/study-limits';
+import { conceptVisibilityKey, hiddenConceptIds } from '../../../application/domain/concept-visibility';
+import type { VisibilityConcept, VisibilitySection } from '../../../application/domain/concept-visibility';
+import { taskDestination } from '../../../application/domain/task-destination';
+import type { TaskReferenceIds } from '../../../application/domain/task-destination';
+import { z } from 'zod';
+
+const TaskSnapshot = z.object({
+  version: z.literal(1).default(1),
+  materialId: z.uuid().nullable().default(null),
+  conceptId: z.uuid().nullable().default(null),
+  unitId: z.uuid().nullable().default(null),
+  reviewId: z.uuid().nullable().default(null),
+  projectId: z.uuid().nullable().default(null),
+});
+type TaskReferenceDatabase = Pick<PrismaClient, 'study_materials' | 'concepts' | 'material_units' | 'review_schedules' | 'practice_projects'>;
 
 export class PrismaLearningWorkspaceRepository {
   public constructor(private readonly db: PrismaClient) {}
+
+  public async conceptVisibility(ownerId: string, materialId: string) {
+    await this.ownedMaterial(ownerId, materialId);
+    const [concepts, sections, preferences] = await Promise.all([
+      this.db.$queryRaw<Array<VisibilityConcept>>`SELECT id,name,source_offset AS "sourceOffset",visibility_key AS "visibilityKey" FROM concepts WHERE material_id=${materialId}::uuid`,
+      this.db.$queryRaw<Array<VisibilitySection>>`SELECT title,original_title AS "originalTitle",level,start_offset AS "startOffset" FROM material_units WHERE material_id=${materialId}::uuid ORDER BY start_offset`,
+      this.db.$queryRaw<Array<{ visibility_key: string }>>`SELECT visibility_key FROM concept_visibility_preferences WHERE owner_id=${ownerId}::uuid AND material_id=${materialId}::uuid AND hidden=true`,
+    ]);
+    return { hiddenConceptIds: hiddenConceptIds(concepts, sections, new Set(preferences.map((preference) => preference.visibility_key))) };
+  }
+
+  public async setConceptVisibility(ownerId: string, conceptId: string, hidden: boolean) {
+    return this.db.$transaction(async (tx) => {
+      const concepts = await tx.$queryRaw<Array<VisibilityConcept & { materialId: string }>>`
+        SELECT c.id,c.name,c.source_offset AS "sourceOffset",c.visibility_key AS "visibilityKey",c.material_id AS "materialId"
+        FROM concepts c JOIN study_materials m ON m.id=c.material_id
+        WHERE c.id=${conceptId}::uuid AND m.owner_id=${ownerId}::uuid FOR UPDATE OF c`;
+      const concept = concepts[0];
+      if (!concept) throw new NotFoundError('Conceito');
+      const sections = await tx.$queryRaw<Array<VisibilitySection>>`
+        SELECT title,original_title AS "originalTitle",level,start_offset AS "startOffset"
+        FROM material_units WHERE material_id=${concept.materialId}::uuid ORDER BY start_offset`;
+      const key = conceptVisibilityKey(concept, sections);
+      await tx.$executeRaw`UPDATE concepts SET visibility_key=${key} WHERE id=${conceptId}::uuid`;
+      await tx.$executeRaw`
+        INSERT INTO concept_visibility_preferences(owner_id,material_id,visibility_key,hidden)
+        VALUES (${ownerId}::uuid,${concept.materialId}::uuid,${key},${hidden})
+        ON CONFLICT(owner_id,material_id,visibility_key) DO UPDATE SET hidden=EXCLUDED.hidden,updated_at=now()`;
+      return { conceptId, hidden };
+    });
+  }
+
+  private async hiddenConceptsForMaterials(ownerId: string, materialIds: string[]): Promise<Set<string>> {
+    const visibility = await Promise.all([...new Set(materialIds)].map((materialId) => this.conceptVisibility(ownerId, materialId)));
+    return new Set(visibility.flatMap((item) => item.hiddenConceptIds));
+  }
+
+  private async hiddenConceptsForOwner(ownerId: string): Promise<Set<string>> {
+    const materials = await this.db.$queryRaw<Array<{ material_id: string }>>`
+      SELECT DISTINCT material_id FROM concept_visibility_preferences WHERE owner_id=${ownerId}::uuid AND hidden=true`;
+    return this.hiddenConceptsForMaterials(ownerId, materials.map((material) => material.material_id));
+  }
+
+  public hiddenConceptIds(ownerId: string): Promise<Set<string>> { return this.hiddenConceptsForOwner(ownerId); }
 
   private async ownedMaterial(ownerId: string, id: string) {
     const material = await this.db.study_materials.findFirst({
@@ -58,12 +117,16 @@ export class PrismaLearningWorkspaceRepository {
 
   public async focusedDrillContext(ownerId: string, materialId: string, requestedConceptId?: string): Promise<FocusedDrillContext> {
     const material = await this.ownedMaterial(ownerId, materialId);
-    const concepts = await this.db.concepts.findMany({
+    const allConcepts = await this.db.concepts.findMany({
       where: { material_id: materialId, extraction_job_id: material.active_extraction_job_id },
       include: { learning_objectives: true },
       orderBy: [{ source_offset: 'asc' }, { name: 'asc' }],
     });
-    if (!concepts.length) throw new ConflictError('Este material ainda não tem conceitos prontos para prática.');
+    const hidden = new Set((await this.conceptVisibility(ownerId, materialId)).hiddenConceptIds);
+    const concepts = allConcepts.filter((concept) => concept.id === requestedConceptId || !hidden.has(concept.id));
+    if (!concepts.length) throw new ConflictError(allConcepts.length
+      ? 'Restaure um conceito oculto para preparar uma prática.'
+      : 'Este material ainda não tem conceitos prontos para prática.');
     if (requestedConceptId && !concepts.some((concept) => concept.id === requestedConceptId)) throw new NotFoundError('Conceito');
     const attempts = await this.db.learning_evidence.findMany({
       where: { owner_id: ownerId, material_id: materialId, concept_id: { in: concepts.map((concept) => concept.id) }, activity_type: { in: ['COMPREHENSION', 'REASONING', 'APPLICATION'] }, status: { in: ['PASSED', 'INCOMPLETE', 'LOGICAL_BREAK'] } },
@@ -464,15 +527,14 @@ export class PrismaLearningWorkspaceRepository {
   }
 
   public async reorderPlanTasks(ownerId: string, planId: string, taskIds: string[]) {
-    return this.db.$transaction(async (tx) => {
+    await this.db.$transaction(async (tx) => {
       const owned = await tx.$queryRaw<Array<{ id: string }>>`
         SELECT id FROM study_plans WHERE id=${planId}::uuid AND owner_id=${ownerId}::uuid FOR UPDATE
       `;
       if (!owned.length) throw new NotFoundError('Roteiro');
-      const current = await tx.study_tasks.findMany({
-        where: { owner_id: ownerId, plan_id: planId, status: { not: 'REMOVED' } },
-        select: { id: true },
-      });
+      const current = await tx.$queryRaw<Array<{ id: string }>>`
+        SELECT id FROM study_tasks WHERE owner_id=${ownerId}::uuid AND plan_id=${planId}::uuid
+        AND status<>'REMOVED' ORDER BY id FOR UPDATE`;
       const requestedIds = new Set(taskIds);
       if (requestedIds.size !== taskIds.length || current.length !== taskIds.length ||
         current.some(({ id }) => !requestedIds.has(id)))
@@ -483,19 +545,16 @@ export class PrismaLearningWorkspaceRepository {
           data: { sort_order: sortOrder, updated_at: new Date() },
         });
         if (!changed.count) throw new ConflictError('As tarefas do roteiro mudaram. Recarregue e tente novamente.');
+        await tx.$executeRaw`UPDATE study_tasks SET revision=revision+1 WHERE id=${id}::uuid AND owner_id=${ownerId}::uuid`;
       }
-      return tx.study_tasks.findMany({
-        where: { owner_id: ownerId, plan_id: planId, status: { not: 'REMOVED' } },
-        orderBy: [{ sort_order: 'asc' }, { created_at: 'asc' }],
-      });
     }, { timeout: 30_000 });
+    return (await this.taskRecords(ownerId)).filter((task) => task.plan_id === planId && task.status !== 'REMOVED');
   }
 
   public async reorderTasks(ownerId: string, taskIds: string[], statuses?: Record<string, 'PENDING' | 'IN_PROGRESS' | 'DONE'>) {
-    return this.db.$transaction(async (tx) => {
-      const current = await tx.study_tasks.findMany({
-        where: { owner_id: ownerId, status: { not: 'REMOVED' } }, select: { id: true },
-      });
+    await this.db.$transaction(async (tx) => {
+      const current = await tx.$queryRaw<Array<{ id: string }>>`
+        SELECT id FROM study_tasks WHERE owner_id=${ownerId}::uuid AND status<>'REMOVED' ORDER BY id FOR UPDATE`;
       const requestedIds = new Set(taskIds);
       if (requestedIds.size !== taskIds.length || current.length !== taskIds.length ||
         current.some(({ id }) => !requestedIds.has(id)) ||
@@ -507,12 +566,10 @@ export class PrismaLearningWorkspaceRepository {
           data: { sort_order: sortOrder, ...(statuses?.[id] ? { status: statuses[id] } : {}), updated_at: new Date() },
         });
         if (!changed.count) throw new ConflictError('As tarefas mudaram. Recarregue e tente novamente.');
+        await tx.$executeRaw`UPDATE study_tasks SET revision=revision+1 WHERE id=${id}::uuid AND owner_id=${ownerId}::uuid`;
       }
-      return tx.study_tasks.findMany({
-        where: { owner_id: ownerId, status: { not: 'REMOVED' } },
-        orderBy: [{ sort_order: 'asc' }, { created_at: 'asc' }],
-      });
     }, { timeout: 30_000 });
+    return (await this.taskRecords(ownerId)).filter((task) => task.status !== 'REMOVED');
   }
 
   private async assertOwnedPlanMaterials(ownerId: string, ids: string[]) {
@@ -520,139 +577,164 @@ export class PrismaLearningWorkspaceRepository {
     const count = await this.db.study_materials.count({ where: { id: { in: ids }, owner_id: ownerId } });
     if (count !== ids.length) throw new NotFoundError('Material');
   }
-  public tasks(ownerId: string) {
-    return this.db.study_tasks.findMany({
-      where: { owner_id: ownerId },
-      include: { concepts: { select: { name: true } }, study_suggestions: { select: { learning_evidence: {
+  public tasks(ownerId: string) { return this.taskRecords(ownerId); }
+
+  private async taskRecords(ownerId: string, taskId?: string) {
+    const rows = await this.db.study_tasks.findMany({
+      where: { owner_id: ownerId, ...(taskId ? { id: taskId } : {}) },
+      select: {
+        id: true, owner_id: true, plan_id: true, material_id: true, concept_id: true,
+        unit_id: true, review_id: true, project_id: true, title: true, description: true,
+        activity_type: true, duration_minutes: true, scheduled_at: true, status: true,
+        reason: true, sort_order: true, created_at: true, updated_at: true,
+        study_suggestions: { where: { owner_id: ownerId, learning_evidence: { owner_id: ownerId } }, select: { learning_evidence: {
         select: { id: true, prompt: true, diagnosis: true, source_excerpt: true, source_offset: true, status: true, created_at: true },
       } } } },
-      orderBy: [{ scheduled_at: 'asc' }, { created_at: 'asc' }],
+      orderBy: [{ sort_order: 'asc' }, { scheduled_at: 'asc' }, { created_at: 'asc' }],
+    });
+    const materialIds = rows.flatMap((row) => row.material_id ? [row.material_id] : []);
+    const [snapshots, materials, concepts, units, reviews, projects] = await Promise.all([
+      this.db.$queryRaw<Array<{ id: string; revision: number; link_snapshot: unknown }>>`
+        SELECT id,revision,link_snapshot FROM study_tasks WHERE owner_id=${ownerId}::uuid
+        AND (${taskId ?? null}::uuid IS NULL OR id=${taskId ?? null}::uuid)`,
+      this.db.study_materials.findMany({ where: { owner_id: ownerId, id: { in: materialIds } }, select: { id: true, active_extraction_job_id: true, processing_status: true } }),
+      this.db.concepts.findMany({ where: { id: { in: rows.flatMap((row) => row.concept_id ? [row.concept_id] : []) }, study_materials: { owner_id: ownerId } }, select: { id: true, name: true, material_id: true, extraction_job_id: true } }),
+      this.db.material_units.findMany({ where: { id: { in: rows.flatMap((row) => row.unit_id ? [row.unit_id] : []) }, study_materials: { owner_id: ownerId } }, select: { id: true, material_id: true } }),
+      this.db.review_schedules.findMany({ where: { owner_id: ownerId, id: { in: rows.flatMap((row) => row.review_id ? [row.review_id] : []) } }, select: { id: true, material_id: true, concept_id: true, status: true } }),
+      this.db.practice_projects.findMany({ where: { id: { in: rows.flatMap((row) => row.project_id ? [row.project_id] : []) }, study_materials: { owner_id: ownerId } }, select: { id: true, material_id: true } }),
+    ]);
+    const snapshotById = new Map(snapshots.map((row) => [row.id, row]));
+    const materialById = new Map(materials.map((row) => [row.id, row]));
+    const conceptById = new Map(concepts.map((row) => [row.id, row]));
+    const unitById = new Map(units.map((row) => [row.id, row]));
+    const reviewById = new Map(reviews.map((row) => [row.id, row]));
+    const projectById = new Map(projects.map((row) => [row.id, row]));
+    return rows.map((row) => {
+      const snapshot = snapshotById.get(row.id);
+      const original = TaskSnapshot.safeParse(snapshot?.link_snapshot ?? {});
+      const material = row.material_id ? materialById.get(row.material_id) : undefined;
+      const concept = row.concept_id ? conceptById.get(row.concept_id) : undefined;
+      const unit = row.unit_id ? unitById.get(row.unit_id) : undefined;
+      const review = row.review_id ? reviewById.get(row.review_id) : undefined;
+      const project = row.project_id ? projectById.get(row.project_id) : undefined;
+      const references = { materialId: row.material_id, conceptId: row.concept_id, unitId: row.unit_id, reviewId: row.review_id, projectId: row.project_id };
+      return { ...row, revision: snapshot?.revision ?? 1, concepts: concept ? { name: concept.name } : null,
+        link: taskDestination({
+          activityType: row.activity_type, references,
+          originalReferences: original.success ? original.data : references,
+          referencesConsistent: original.success && (!concept || concept.material_id === row.material_id) && (!unit || unit.material_id === row.material_id) && (!review || review.material_id === row.material_id && review.concept_id === row.concept_id) && (!project || project.material_id === row.material_id && row.activity_type === 'PRACTICE' && !row.review_id),
+          materialAvailable: Boolean(material), conceptAvailable: Boolean(concept), unitAvailable: Boolean(unit),
+          reviewAvailable: Boolean(review), reviewCancelled: review?.status !== undefined && review.status !== 'SCHEDULED', projectAvailable: Boolean(project),
+          conceptRetired: Boolean(material && concept && concept.extraction_job_id !== material.active_extraction_job_id),
+          processingIncomplete: material?.processing_status === 'FAILED' || material?.processing_status === 'CANCELLED',
+        }),
+      };
     });
   }
-  public async createTask(
-    ownerId: string,
-    input: TaskInput,
-  ) {
-    if (input.materialId) await this.ownedMaterial(ownerId, input.materialId);
-    let effectiveMaterialId = input.materialId;
-    let effectiveConceptId = input.conceptId;
-    if (input.reviewId) {
-      const review = await this.db.review_schedules.findFirst({
-        where: { id: input.reviewId, owner_id: ownerId, status: 'SCHEDULED' },
-      });
-      if (!review) throw new NotFoundError('Revisão');
-      if (
-        (input.materialId && review.material_id !== input.materialId) ||
-        (input.conceptId && review.concept_id !== input.conceptId)
-      )
-        throw new NotFoundError('Revisão');
-      effectiveMaterialId = review.material_id;
-      effectiveConceptId = review.concept_id;
-    }
-    if (input.conceptId) {
-      const concept = await this.db.concepts.findFirst({
-        where: { id: input.conceptId, study_materials: { owner_id: ownerId } },
-      });
-      if (
-        !concept ||
-        (effectiveMaterialId && concept.material_id !== effectiveMaterialId)
-      )
-        throw new NotFoundError('Conceito');
-      effectiveMaterialId = concept.material_id;
-    }
-    if (input.unitId) {
-      const unit = await this.db.material_units.findFirst({
-        where: { id: input.unitId, study_materials: { owner_id: ownerId } },
-      });
-      if (
-        !unit ||
-        (effectiveMaterialId && unit.material_id !== effectiveMaterialId)
-      )
-        throw new NotFoundError('Unidade');
-      effectiveMaterialId = unit.material_id;
-    }
-    if (input.projectId) {
-      if (input.activityType !== 'PRACTICE' || input.reviewId) throw new ConflictError('Um projeto exige tarefa de prática sem revisão.');
-      const project = await this.db.practice_projects.findFirst({ where: { id: input.projectId, study_materials: { owner_id: ownerId } } });
-      if (!project || (effectiveMaterialId && project.material_id !== effectiveMaterialId)) throw new NotFoundError('Projeto');
-      effectiveMaterialId = project.material_id;
-    }
-    const data = {
-      id: randomUUID(),
-      owner_id: ownerId,
-      title: input.title,
-      description: input.description ?? '',
-      activity_type: input.activityType,
-      plan_id: input.planId ?? null,
-      material_id: effectiveMaterialId ?? null,
-      concept_id: effectiveConceptId ?? null,
-      unit_id: input.unitId ?? null,
-      review_id: input.reviewId ?? null,
-      project_id: input.projectId ?? null,
-      duration_minutes: input.durationMinutes ?? null,
-      scheduled_at: input.scheduledAt ?? null,
-      reason: input.reason ?? '',
+
+  private async validateTaskReferences(db: TaskReferenceDatabase, ownerId: string, activityType: string, references: TaskReferenceIds, allowCancelledReview = false): Promise<TaskReferenceIds> {
+    let materialId = references.materialId;
+    let conceptId = references.conceptId;
+    const attachMaterial = (linkedMaterialId: string, resource: string) => {
+      if (materialId && linkedMaterialId !== materialId) throw new NotFoundError(resource);
+      materialId = linkedMaterialId;
     };
-    if (!input.planId) return this.db.study_tasks.create({ data });
-    return this.db.$transaction(async (tx) => {
-      const owned = await tx.$queryRaw<Array<{ id: string }>>`
-        SELECT id FROM study_plans WHERE id=${input.planId}::uuid AND owner_id=${ownerId}::uuid FOR UPDATE
-      `;
-      if (!owned.length) throw new NotFoundError('Roteiro');
-      return tx.study_tasks.create({ data });
-    });
-  }
-  public async updateTask(
-    ownerId: string,
-    id: string,
-    input: TaskUpdate,
-  ) {
-    let effectiveMaterialId = input.materialId;
-    if (input.materialId !== undefined || input.conceptId !== undefined || input.projectId !== undefined) {
-      const current = await this.db.study_tasks.findFirst({ where: { id, owner_id: ownerId } });
-      if (!current) throw new NotFoundError('Tarefa');
-      const materialId = input.materialId !== undefined ? input.materialId : current.material_id;
-      const conceptId = input.conceptId !== undefined ? input.conceptId : current.concept_id;
-      const projectId = input.projectId !== undefined ? input.projectId : current.project_id;
-      if (materialId) await this.ownedMaterial(ownerId, materialId);
-      if (conceptId) {
-        const concept = await this.db.concepts.findFirst({ where: { id: conceptId, study_materials: { owner_id: ownerId } } });
-        if (!concept || (materialId && concept.material_id !== materialId)) throw new NotFoundError('Conceito');
-        if (!materialId) effectiveMaterialId = concept.material_id;
-      }
-      if (projectId) {
-        if (current.activity_type !== 'PRACTICE' || current.review_id) throw new ConflictError('Um projeto exige tarefa de prática sem revisão.');
-        const project = await this.db.practice_projects.findFirst({ where: { id: projectId, study_materials: { owner_id: ownerId } } });
-        const linkedMaterialId = effectiveMaterialId !== undefined ? effectiveMaterialId : materialId;
-        if (!project || (linkedMaterialId && project.material_id !== linkedMaterialId)) throw new NotFoundError('Projeto');
-        if (!linkedMaterialId) effectiveMaterialId = project.material_id;
-      }
+    if (materialId && !(await db.study_materials.findFirst({ where: { id: materialId, owner_id: ownerId }, select: { id: true } }))) throw new NotFoundError('Material');
+    if (references.conceptId) {
+      const concept = await db.concepts.findFirst({ where: { id: references.conceptId, study_materials: { owner_id: ownerId } }, select: { material_id: true } });
+      if (!concept) throw new NotFoundError('Conceito');
+      attachMaterial(concept.material_id, 'Conceito');
     }
-    const changed = await this.db.study_tasks.updateMany({
-      where: { id, owner_id: ownerId },
-      data: {
-        ...(input.title !== undefined ? { title: input.title } : {}),
-        ...(input.description !== undefined ? { description: input.description } : {}),
-        ...(effectiveMaterialId !== undefined ? { material_id: effectiveMaterialId } : {}),
-        ...(input.conceptId !== undefined ? { concept_id: input.conceptId } : {}),
-        ...(input.projectId !== undefined ? { project_id: input.projectId } : {}),
-        ...(input.durationMinutes !== undefined
-          ? { duration_minutes: input.durationMinutes }
-          : {}),
-        ...(input.scheduledAt !== undefined
-          ? { scheduled_at: input.scheduledAt }
-          : {}),
-        ...(input.status !== undefined ? { status: input.status } : {}),
-        updated_at: new Date(),
-      },
+    if (references.unitId) {
+      const unit = await db.material_units.findFirst({ where: { id: references.unitId, study_materials: { owner_id: ownerId } }, select: { material_id: true } });
+      if (!unit) throw new NotFoundError('Unidade');
+      attachMaterial(unit.material_id, 'Unidade');
+    }
+    if (references.reviewId) {
+      const review = await db.review_schedules.findFirst({ where: { id: references.reviewId, owner_id: ownerId }, select: { material_id: true, concept_id: true, status: true } });
+      if (!review || (!allowCancelledReview && review.status !== 'SCHEDULED')) throw new NotFoundError('Revisão');
+      attachMaterial(review.material_id, 'Revisão');
+      if (conceptId && conceptId !== review.concept_id) throw new NotFoundError('Revisão');
+      conceptId = review.concept_id;
+    }
+    if (references.projectId) {
+      if (activityType !== 'PRACTICE' || references.reviewId) throw new ConflictError('Um projeto exige tarefa de prática sem revisão.');
+      const project = await db.practice_projects.findFirst({ where: { id: references.projectId, study_materials: { owner_id: ownerId } }, select: { material_id: true } });
+      if (!project) throw new NotFoundError('Projeto');
+      attachMaterial(project.material_id, 'Projeto');
+    }
+    return { ...references, materialId, conceptId };
+  }
+  public async createTask(ownerId: string, input: TaskInput) {
+    const taskId = randomUUID();
+    await this.db.$transaction(async (tx) => {
+      if (input.planId) {
+        const owned = await tx.$queryRaw<Array<{ id: string }>>`
+          SELECT id FROM study_plans WHERE id=${input.planId}::uuid AND owner_id=${ownerId}::uuid FOR UPDATE`;
+        if (!owned.length) throw new NotFoundError('Roteiro');
+      }
+      const references = await this.validateTaskReferences(tx, ownerId, input.activityType, {
+        materialId: input.materialId ?? null, conceptId: input.conceptId ?? null,
+        unitId: input.unitId ?? null, reviewId: input.reviewId ?? null, projectId: input.projectId ?? null,
+      });
+      await tx.study_tasks.create({ data: {
+        id: taskId, owner_id: ownerId, title: input.title, description: input.description ?? '',
+        activity_type: input.activityType, plan_id: input.planId ?? null,
+        material_id: references.materialId, concept_id: references.conceptId, unit_id: references.unitId,
+        review_id: references.reviewId, project_id: references.projectId,
+        duration_minutes: input.durationMinutes ?? null, scheduled_at: input.scheduledAt ?? null, reason: input.reason ?? '',
+      } });
+      const snapshot = JSON.stringify({ version: 1, ...references });
+      await tx.$executeRaw`UPDATE study_tasks SET link_snapshot=${snapshot}::jsonb WHERE id=${taskId}::uuid AND owner_id=${ownerId}::uuid`;
     });
-    if (!changed.count) throw new NotFoundError('Tarefa');
-    return this.db.study_tasks.findUniqueOrThrow({
-      where: { id },
-      include: { concepts: { select: { name: true } }, study_suggestions: { select: { learning_evidence: {
-        select: { id: true, prompt: true, diagnosis: true, source_excerpt: true, source_offset: true, status: true, created_at: true },
-      } } } },
+    const task = (await this.taskRecords(ownerId, taskId))[0];
+    if (!task) throw new NotFoundError('Tarefa');
+    return task;
+  }
+
+  public async updateTask(ownerId: string, id: string, input: TaskUpdate) {
+    await this.db.$transaction(async (tx) => {
+      const claimed = await tx.$queryRaw<Array<{ revision: number }>>`
+        SELECT revision FROM study_tasks WHERE id=${id}::uuid AND owner_id=${ownerId}::uuid FOR UPDATE`;
+      if (!claimed[0]) throw new NotFoundError('Tarefa');
+      if (input.expectedRevision !== undefined && input.expectedRevision !== claimed[0].revision)
+        throw new ConflictError('A tarefa mudou em outra aba. Recarregue antes de salvar.');
+      const current = await tx.study_tasks.findFirst({ where: { id, owner_id: ownerId } });
+      if (!current) throw new NotFoundError('Tarefa');
+      const merged = {
+        materialId: input.materialId !== undefined ? input.materialId : current.material_id,
+        conceptId: input.conceptId !== undefined ? input.conceptId : current.concept_id,
+        unitId: input.unitId !== undefined ? input.unitId : current.unit_id,
+        reviewId: input.reviewId !== undefined ? input.reviewId : current.review_id,
+        projectId: input.projectId !== undefined ? input.projectId : current.project_id,
+      };
+      if (input.materialId === null && (merged.conceptId || merged.unitId || merged.reviewId || merged.projectId))
+        throw new ConflictError('Remova os vínculos de conceito, capítulo, revisão e projeto antes de desvincular o material.');
+      if (input.conceptId === null && merged.reviewId)
+        throw new ConflictError('Remova o vínculo da revisão antes de desvincular seu conceito.');
+      const references = await this.validateTaskReferences(tx, ownerId, current.activity_type, merged, merged.reviewId === current.review_id);
+      const changed = await tx.study_tasks.updateMany({
+        where: { id, owner_id: ownerId },
+        data: {
+          ...(input.title !== undefined ? { title: input.title } : {}),
+          ...(input.description !== undefined ? { description: input.description } : {}),
+          material_id: references.materialId, concept_id: references.conceptId, unit_id: references.unitId,
+          review_id: references.reviewId, project_id: references.projectId,
+          ...(input.durationMinutes !== undefined ? { duration_minutes: input.durationMinutes } : {}),
+          ...(input.scheduledAt !== undefined ? { scheduled_at: input.scheduledAt } : {}),
+          ...(input.status !== undefined ? { status: input.status } : {}), updated_at: new Date(),
+        },
+      });
+      if (!changed.count) throw new NotFoundError('Tarefa');
+      const referenceChanged = references.materialId !== current.material_id || references.conceptId !== current.concept_id || references.unitId !== current.unit_id || references.reviewId !== current.review_id || references.projectId !== current.project_id;
+      if (referenceChanged) {
+        const snapshot = JSON.stringify({ version: 1, ...references });
+        await tx.$executeRaw`UPDATE study_tasks SET revision=revision+1,link_snapshot=${snapshot}::jsonb WHERE id=${id}::uuid AND owner_id=${ownerId}::uuid`;
+      } else await tx.$executeRaw`UPDATE study_tasks SET revision=revision+1 WHERE id=${id}::uuid AND owner_id=${ownerId}::uuid`;
     });
+    const task = (await this.taskRecords(ownerId, id))[0];
+    if (!task) throw new NotFoundError('Tarefa');
+    return task;
   }
 
   public availability(ownerId: string) {
@@ -703,6 +785,7 @@ export class PrismaLearningWorkspaceRepository {
   }
 
   public async todayCandidates(ownerId: string, localDate: string, timezone: string): Promise<{ availableMinutes: number; candidates: TodayAction[] }> {
+    const hidden = await this.hiddenConceptsForOwner(ownerId);
     const weekday = new Date(`${localDate}T12:00:00Z`).getUTCDay();
     const bounds = await this.db.$queryRaw<Array<{ start_at: Date; end_at: Date }>>`
       SELECT (${localDate}::date AT TIME ZONE ${timezone}) AS start_at,
@@ -714,7 +797,7 @@ export class PrismaLearningWorkspaceRepository {
       this.db.study_availability.findUnique({ where: { owner_id_weekday: { owner_id: ownerId, weekday } } }),
       this.db.study_tasks.findMany({ where: { owner_id: ownerId, status: { in: ['PENDING', 'IN_PROGRESS'] }, scheduled_at: { gte: start, lt: end } }, orderBy: { scheduled_at: 'asc' }, take: 100 }),
       this.dueReviews(ownerId, new Date(end.getTime() - 1)),
-      this.db.study_suggestions.findMany({ where: { owner_id: ownerId, status: 'PENDING' }, include: { learning_evidence: { select: { material_id: true, concept_id: true } } }, orderBy: { created_at: 'desc' }, take: 5 }),
+      this.db.study_suggestions.findMany({ where: { owner_id: ownerId, status: 'PENDING', OR: [{ concept_id: null }, { concept_id: { notIn: [...hidden] } }] }, include: { learning_evidence: { select: { material_id: true, concept_id: true } } }, orderBy: { created_at: 'desc' }, take: 5 }),
       this.db.study_materials.findMany({ where: { owner_id: ownerId, processing_status: 'READY' }, include: { material_units: { orderBy: { ordinal: 'asc' } } }, orderBy: { created_at: 'desc' }, take: 5 }),
     ]);
     const todayTasks = tasks.slice(0, 5);
@@ -768,8 +851,9 @@ export class PrismaLearningWorkspaceRepository {
     });
   }
   public async dueReviews(ownerId: string, now: Date): Promise<DueReview[]> {
+    const hidden = await this.hiddenConceptsForOwner(ownerId);
     const rows = await this.db.review_schedules.findMany({
-      where: { owner_id: ownerId, status: 'SCHEDULED', due_at: { lte: now } },
+      where: { owner_id: ownerId, status: 'SCHEDULED', due_at: { lte: now }, concept_id: { notIn: [...hidden] } },
       include: {
         concepts: { select: { name: true } },
         study_materials: { select: { title: true } },
@@ -907,11 +991,13 @@ export class PrismaLearningWorkspaceRepository {
       throw new NotFoundError('Revisão');
     const now = new Date();
     return this.db.$transaction(async (tx) => {
-      const previousReview = existingReview
+      if (input.conceptId) await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${'objective-review:' + input.conceptId},0))`;
+      const previousReview = input.conceptId
         ? await tx.review_schedules.findUnique({
-            where: { id: existingReview.id },
+            where: { owner_id_concept_id_activity_type: { owner_id: ownerId, concept_id: input.conceptId, activity_type: 'RETENTION' } },
           })
         : null;
+      if (input.reviewId && (!previousReview || previousReview.id !== input.reviewId || previousReview.status !== 'SCHEDULED')) throw new NotFoundError('Revisão');
       const decision = input.conceptId
         ? decideReview({
             status: input.status,
@@ -923,6 +1009,7 @@ export class PrismaLearningWorkspaceRepository {
               ? {
                   intervalDays: previousReview.interval_days,
                   reviewCount: previousReview.review_count,
+                  dueAt: previousReview.due_at,
                 }
               : null,
           })
@@ -1015,6 +1102,7 @@ export class PrismaLearningWorkspaceRepository {
             updated_at: now,
           },
         });
+        await tx.$executeRaw`UPDATE review_schedules SET objective_id=(SELECT id FROM learning_objectives WHERE concept_id=${input.conceptId}::uuid),policy_version='objective-review-v1' WHERE id=${scheduleId}::uuid AND owner_id=${ownerId}::uuid`;
         if (!previousReview && reviewId === null) {
           await tx.learning_evidence.update({
             where: { id: evidenceId },
@@ -1179,9 +1267,10 @@ export class PrismaLearningWorkspaceRepository {
     });
   }
 
-  public suggestions(ownerId: string) {
+  public async suggestions(ownerId: string) {
+    const hidden = await this.hiddenConceptsForOwner(ownerId);
     return this.db.study_suggestions.findMany({
-      where: { owner_id: ownerId },
+      where: { owner_id: ownerId, OR: [{ concept_id: null }, { concept_id: { notIn: [...hidden] } }] },
       include: {
         learning_evidence: {
           select: {

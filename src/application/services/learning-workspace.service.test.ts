@@ -36,6 +36,9 @@ const questions = { getQuestionBundle: mock(async (_conceptId: string, _variant 
 function repository(overrides: Partial<LearningWorkspaceRepository>): LearningWorkspaceRepository {
   const unused = async () => undefined;
   return {
+    conceptVisibility: async () => ({ hiddenConceptIds: [] }),
+    hiddenConceptIds: async () => new Set(),
+    setConceptVisibility: async (_ownerId, conceptId, hidden) => ({ conceptId, hidden }),
     outline: unused, questionBank: async () => [], focusedDrillContext: async () => ({ materialId, conceptId, conceptName: context.conceptName, objectiveId: null, objectiveText: 'Explain the mechanism.', observedGap: null, sourceExcerpt: context.sourceExcerpt, sourceOffset: null, criteria: context.criteria, locale: 'en-US', previousEvidenceId: null, questionVariant: 0 }), outlineState: unused, updateOutline: unused, readingPosition: async () => ({ offset: 0 }),
     setReadingPosition: async (_ownerId, _materialId, offset) => ({ offset }),
     relations: unused, createRelation: unused,
@@ -148,4 +151,13 @@ test('releases the owned lease when assessment fails', async () => {
   }, questions);
   await expect(service.evaluateActivity(ownerId, input)).rejects.toThrow('Provider unavailable');
   expect(release).toHaveBeenCalledWith(ownerId, input.requestId, 'lease-1');
+});
+
+test('normalizes positive assistance before hashing and persisting an evaluated activity', async () => {
+  const save = mock(async (_owner: string, _input: EvidenceInput, _suggestion: EvidenceSuggestion) => outcome);
+  const service = new LearningWorkspaceService(repository({ recordEvidence: save }), {
+    evaluateActivity: async () => ({ status: 'PASSED', missingPremises: [], logicalBreak: null, feedback: 'Correct.' }),
+  }, questions);
+  await service.evaluateActivity(ownerId, { ...input, assistanceLevel: 2, assisted: false });
+  expect(save.mock.calls[0]?.[1]).toMatchObject({ assisted: true, assistanceLevel: 2 });
 });

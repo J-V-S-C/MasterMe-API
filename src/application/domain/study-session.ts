@@ -1,4 +1,5 @@
 import type { AnswerAssistance, EdgeCaseChallenge, Evaluation, StudySession } from './assessment';
+import { mergeAnswerAssistance } from './assessment';
 
 export class InvalidStudySessionError extends Error {
   public constructor(message: string) {
@@ -59,15 +60,16 @@ export class StudySessionAggregate {
   public recordInitialAnswer(answer: string, evaluation: Evaluation, at: string, assistance?: AnswerAssistance): void {
     if (this.hasInitialAnswer(answer)) return;
     this.assertCanAnswerInitially();
+    const recordedAssistance = assistance ? mergeAnswerAssistance(assistance) : undefined;
     this.data.attempts.push({
       stage: 'INITIAL',
       answer,
       evaluation: structuredClone(evaluation),
-      ...(assistance ? {
-        assisted: assistance.assisted,
-        assistanceLevel: assistance.assistanceLevel,
-        hintsUsed: [...assistance.hintsUsed],
-        solutionRevealed: assistance.solutionRevealed,
+      ...(recordedAssistance ? {
+        assisted: recordedAssistance.assisted,
+        assistanceLevel: recordedAssistance.assistanceLevel,
+        hintsUsed: recordedAssistance.hintsUsed,
+        solutionRevealed: recordedAssistance.solutionRevealed,
       } : {}),
       createdAt: at,
     });
@@ -107,15 +109,16 @@ export class StudySessionAggregate {
     if (this.hasEdgeCaseAnswer(answer)) return;
     this.assertCanAnswerEdgeCase();
     this.data.edgeCaseStatus = evaluation.status === 'PASSED' ? 'PASSED' : 'REVIEW';
+    const recordedAssistance = assistance ? mergeAnswerAssistance(assistance) : undefined;
     this.data.attempts.push({
       stage: 'EDGE_CASE_REPLY',
       answer,
       evaluation: structuredClone(evaluation),
-      ...(assistance ? {
-        assisted: assistance.assisted,
-        assistanceLevel: assistance.assistanceLevel,
-        hintsUsed: [...assistance.hintsUsed],
-        solutionRevealed: assistance.solutionRevealed,
+      ...(recordedAssistance ? {
+        assisted: recordedAssistance.assisted,
+        assistanceLevel: recordedAssistance.assistanceLevel,
+        hintsUsed: recordedAssistance.hintsUsed,
+        solutionRevealed: recordedAssistance.solutionRevealed,
       } : {}),
       createdAt: at,
     });

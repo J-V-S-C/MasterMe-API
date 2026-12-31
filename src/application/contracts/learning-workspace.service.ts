@@ -1,5 +1,14 @@
 import type { EvidenceActivity, EvidenceStatus, TaskActivity } from '../domain/learning-cycle';
 
+export interface ConceptVisibility {
+  hiddenConceptIds: string[];
+}
+
+export interface ConceptVisibilityDecision {
+  conceptId: string;
+  hidden: boolean;
+}
+
 export interface RelationInput {
   materialId: string;
   fromConceptId: string;
@@ -69,6 +78,9 @@ export interface TaskUpdate {
   materialId?: string | null;
   conceptId?: string | null;
   projectId?: string | null;
+  unitId?: string | null;
+  reviewId?: string | null;
+  expectedRevision?: number;
   durationMinutes?: number | null;
   scheduledAt?: Date | null;
   status?: 'PENDING' | 'IN_PROGRESS' | 'DONE' | 'REMOVED';

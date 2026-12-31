@@ -4,6 +4,11 @@ import { AppError } from '../application/errors';
 type Entry = { count: number; resetAt: number };
 
 const MAX_TRACKED_KEYS = 10_000;
+const allRateLimitStores: Array<Map<string, Entry>> = [];
+
+export const resetRateLimitsForTests = () => {
+  for (const store of allRateLimitStores) store.clear();
+};
 
 export const createRateLimit = (options: {
   windowMs: number;
@@ -14,6 +19,7 @@ export const createRateLimit = (options: {
   ) => string;
 }): RequestHandler => {
   const entries = new Map<string, Entry>();
+  allRateLimitStores.push(entries);
 
   return (req, res, next) => {
     const now = Date.now();

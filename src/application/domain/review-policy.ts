@@ -15,6 +15,7 @@ export const MAX_REVIEW_INTERVAL_DAYS = 365;
 export type ReviewScheduleSnapshot = {
   intervalDays: number;
   reviewCount: number;
+  dueAt?: Date;
 };
 
 export type ReviewDecision = {
@@ -54,6 +55,10 @@ export function decideReview(input: {
     input.solutionRevealed === true;
 
   if (needsShorterInterval) return resetDecision(input.at);
+
+  // An immediate repeat is not delayed retrieval. Legacy snapshots without
+  // dueAt retain their earlier compatibility behavior.
+  if (input.activityType === 'RETENTION' && input.previous?.dueAt && input.at < input.previous.dueAt) return null;
 
   if (input.activityType !== 'RETENTION') {
     // An application or reasoning success is useful evidence, but it must not
