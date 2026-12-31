@@ -1,0 +1,91 @@
+{
+  "corpusDir": "/home/joao/Studies/Books",
+  "books": [
+    {
+      "book": "Black-Hat-Bash.pdf",
+      "expectedChapters": 4,
+      "minRecall": 1.0,
+      "anchors": [
+        { "titleContains": "Bash Basics", "expectedPage": 5, "tolerance": 1 },
+        { "titleContains": "Reconnaissance", "expectedPage": 72, "tolerance": 1 }
+      ]
+    },
+    {
+      "book": "Black-Hat-Go_Go-Programming-For-Hackers-and-Pentesters.pdf",
+      "expectedChapters": 14,
+      "minRecall": 0.9,
+      "anchors": [
+        { "titleContains": "Contents in Detail", "expectedPage": 21, "tolerance": 1 }
+      ]
+    },
+    {
+      "book": "Clean Architecture ( PDFDrive ).pdf",
+      "expectedChapters": 34,
+      "minRecall": 0.85,
+      "anchors": [
+        { "titleContains": "What Is Design and Architecture", "expectedPage": 27, "tolerance": 1 },
+        { "titleContains": "A Tale of Two Values", "expectedPage": 36, "tolerance": 1 },
+        { "titleContains": "The Missing Chapter", "expectedPage": 275, "tolerance": 2 }
+      ]
+    },
+    {
+      "book": "Design Patterns.pdf",
+      "expectedChapters": 6,
+      "minRecall": 0.9,
+      "anchors": [
+        { "titleContains": "1 Introduction", "expectedPage": 21, "tolerance": 1 }
+      ]
+    },
+    {
+      "book": "Fundamentals of Software Architecture.pdf",
+      "expectedChapters": 20,
+      "minRecall": 0.9,
+      "anchors": [
+        { "titleContains": "Chapter 1. Introduction", "expectedPage": 3, "tolerance": 1 },
+        { "titleContains": "Chapter 24. Developing a Career Path", "expectedPage": 251, "tolerance": 1 }
+      ]
+    },
+    {
+      "book": "Grokking_Algorithms.pdf",
+      "expectedChapters": 12,
+      "minRecall": 0.9,
+      "anchors": [
+        { "titleContains": "Chapter 1 Introduction to Algorithms", "expectedPage": 20, "tolerance": 1 }
+      ]
+    },
+    {
+      "book": "Implementing Domain-Driven Design.pdf",
+      "expectedChapters": 1,
+      "minRecall": 1.0,
+      "anchors": [
+        { "titleContains": "Chapter 10: Aggregates", "expectedPage": 44, "tolerance": 1 }
+      ]
+    },
+    {
+      "book": "Linux.Kernel.Development.3rd.Edition.pdf",
+      "expectedChapters": 15,
+      "minRecall": 0.9,
+      "anchors": [
+        { "titleContains": "1 Introduction to the Linux Kernel", "expectedPage": 28, "tolerance": 1 },
+        { "titleContains": "15 The Process Address Space", "expectedPage": 332, "tolerance": 2 }
+      ]
+    },
+    {
+      "book": "The Pragmatic Programmer Your Journey to Mastery, 20th Anniversary Edition by Andrew Hunt David Hurst Thomas (z-lib.org).pdf",
+      "expectedChapters": 9,
+      "minRecall": 0.9,
+      "anchors": [
+        { "titleContains": "Foreword", "expectedPage": 13, "tolerance": 1 }
+      ]
+    },
+    {
+      "book": "The.Go.Programming.Language.pdf",
+      "expectedChapters": 13,
+      "minRecall": 0.9,
+      "anchors": [
+        { "titleContains": "1. Tutorial", "expectedPage": 20, "tolerance": 1 },
+        { "titleContains": "13. Low-Level Programming", "expectedPage": 372, "tolerance": 2 }
+      ]
+    }
+  ]
+}

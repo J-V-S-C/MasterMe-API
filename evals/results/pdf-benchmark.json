@@ -1,0 +1,787 @@
+{
+  "generatedAt": "2026-12-29T02:53:52.138Z",
+  "corpusDir": "/home/joao/Studies/Books",
+  "summary": {
+    "totalBooks": 10,
+    "passedBooks": 10,
+    "avgChapterRecall": 0.988,
+    "avgChapterPrecision": 1,
+    "avgBoundaryAccuracy": 1,
+    "avgKerningNoisePct": 0.667,
+    "totalDurationMs": 14111
+  },
+  "books": [
+    {
+      "book": "Black-Hat-Bash.pdf",
+      "durationMs": 1271,
+      "totalPages": 132,
+      "totalChars": 223172,
+      "unitsCount": 5,
+      "numberedChapters": 4,
+      "expectedChapters": 4,
+      "chapterRecall": 1,
+      "chapterPrecision": 1,
+      "boundaryAccuracy": 1,
+      "watermarksRemaining": 0,
+      "brokenKerningRatePct": 0.634,
+      "frontMatterInversions": [],
+      "nonMonotonicOffsets": [],
+      "samePageChapterCollisions": [],
+      "tinyNumberedChapters": [],
+      "entityLeaks": [],
+      "passed": true,
+      "sampleChapters": [
+        {
+          "title": "Chapter 1. Bash Basics",
+          "page": 5,
+          "chars": 45350,
+          "provenance": "PDF_OUTLINE"
+        },
+        {
+          "title": "Chapter 2. Advanced Bash Concepts",
+          "page": 33,
+          "chars": 42467,
+          "provenance": "PDF_OUTLINE"
+        },
+        {
+          "title": "Chapter 3. Setting Up a Hacking Lab",
+          "page": 57,
+          "chars": 28593,
+          "provenance": "PDF_OUTLINE"
+        },
+        {
+          "title": "Chapter 4. Reconnaissance",
+          "page": 72,
+          "chars": 103631,
+          "provenance": "PDF_OUTLINE"
+        }
+      ]
+    },
+    {
+      "book": "Black-Hat-Go_Go-Programming-For-Hackers-and-Pentesters.pdf",
+      "durationMs": 2307,
+      "totalPages": 593,
+      "totalChars": 709171,
+      "unitsCount": 99,
+      "numberedChapters": 14,
+      "expectedChapters": 14,
+      "chapterRecall": 1,
+      "chapterPrecision": 1,
+      "boundaryAccuracy": 1,
+      "watermarksRemaining": 0,
+      "brokenKerningRatePct": 0.49,
+      "frontMatterInversions": [],
+      "nonMonotonicOffsets": [],
+      "samePageChapterCollisions": [],
+      "tinyNumberedChapters": [],
+      "entityLeaks": [],
+      "passed": true,
+      "sampleChapters": [
+        {
+          "title": "Title Page",
+          "page": 15,
+          "chars": 117,
+          "provenance": "PDF_OUTLINE"
+        },
+        {
+          "title": "Copyright Page",
+          "page": 16,
+          "chars": 2824,
+          "provenance": "PDF_OUTLINE"
+        },
+        {
+          "title": "About the Authors",
+          "page": 18,
+          "chars": 2883,
+          "provenance": "PDF_OUTLINE"
+        },
+        {
+          "title": "BRIEF CONTENTS",
+          "page": 20,
+          "chars": 664,
+          "provenance": "PDF_OUTLINE"
+        },
+        {
+          "title": "CONTENTS IN DETAIL",
+          "page": 21,
+          "chars": 6432,
+          "provenance": "PDF_OUTLINE"
+        },
+        {
+          "title": "FOREWORD",
+          "page": 28,
+          "chars": 3125,
+          "provenance": "PDF_OUTLINE"
+        },
+        {
+          "title": "ACKNOWLEDGMENTS",
+          "page": 31,
+          "chars": 3398,
+          "provenance": "PDF_OUTLINE"
+        },
+        {
+          "title": "INTRODUCTION",
+          "page": 34,
+          "chars": 1617,
+          "provenance": "PDF_OUTLINE"
+        },
+        {
+          "title": "Who This Book Is For",
+          "page": 35,
+          "chars": 1111,
+          "provenance": "PDF_OUTLINE"
+        },
+        {
+          "title": "What This Book Isn’t",
+          "page": 36,
+          "chars": 1265,
+          "provenance": "PDF_OUTLINE"
+        }
+      ]
+    },
+    {
+      "book": "Clean Architecture ( PDFDrive ).pdf",
+      "durationMs": 866,
+      "totalPages": 429,
+      "totalChars": 523939,
+      "unitsCount": 31,
+      "numberedChapters": 30,
+      "expectedChapters": 34,
+      "chapterRecall": 0.882,
+      "chapterPrecision": 1,
+      "boundaryAccuracy": 1,
+      "watermarksRemaining": 0,
+      "brokenKerningRatePct": 0.753,
+      "frontMatterInversions": [],
+      "nonMonotonicOffsets": [],
+      "samePageChapterCollisions": [],
+      "tinyNumberedChapters": [],
+      "entityLeaks": [],
+      "passed": true,
+      "sampleChapters": [
+        {
+          "title": "Chapter 1. What Is Design and Architecture?",
+          "page": 27,
+          "chars": 10823,
+          "provenance": "HEADING"
+        },
+        {
+          "title": "Chapter 2. A Tale of Two Values",
+          "page": 36,
+          "chars": 9498,
+          "provenance": "HEADING"
+        },
+        {
+          "title": "Chapter 3. Paradigm Overview",
+          "page": 43,
+          "chars": 3777,
+          "provenance": "HEADING"
+        },
+        {
+          "title": "Chapter 4. Structured Programming",
+          "page": 46,
+          "chars": 11262,
+          "provenance": "HEADING"
+        },
+        {
+          "title": "Chapter 5. Object-Oriented Programming",
+          "page": 52,
+          "chars": 17808,
+          "provenance": "HEADING"
+        },
+        {
+          "title": "Chapter 6. Functional Programming",
+          "page": 65,
+          "chars": 22032,
+          "provenance": "HEADING"
+        },
+        {
+          "title": "Chapter 8. OCP: The Open-Closed Principle",
+          "page": 82,
+          "chars": 21709,
+          "provenance": "HEADING"
+        },
+        {
+          "title": "Chapter 12. Components",
+          "page": 102,
+          "chars": 11876,
+          "provenance": "HEADING"
+        },
+        {
+          "title": "Chapter 13. Component Cohesion",
+          "page": 112,
+          "chars": 10894,
+          "provenance": "HEADING"
+        },
+        {
+          "title": "Chapter 14. Component Coupling",
+          "page": 119,
+          "chars": 31242,
+          "provenance": "HEADING"
+        }
+      ]
+    },
+    {
+      "book": "Design Patterns.pdf",
+      "durationMs": 1930,
+      "totalPages": 417,
+      "totalChars": 709597,
+      "unitsCount": 75,
+      "numberedChapters": 6,
+      "expectedChapters": 6,
+      "chapterRecall": 1,
+      "chapterPrecision": 1,
+      "boundaryAccuracy": 1,
+      "watermarksRemaining": 0,
+      "brokenKerningRatePct": 0.564,
+      "frontMatterInversions": [],
+      "nonMonotonicOffsets": [],
+      "samePageChapterCollisions": [],
+      "tinyNumberedChapters": [],
+      "entityLeaks": [],
+      "passed": true,
+      "sampleChapters": [
+        {
+          "title": "Contents",
+          "page": 11,
+          "chars": 1744,
+          "provenance": "PDF_OUTLINE"
+        },
+        {
+          "title": "Preface",
+          "page": 15,
+          "chars": 4622,
+          "provenance": "PDF_OUTLINE"
+        },
+        {
+          "title": "Foreword",
+          "page": 17,
+          "chars": 1710,
+          "provenance": "PDF_OUTLINE"
+        },
+        {
+          "title": "Guide to Readers",
+          "page": 19,
+          "chars": 1971,
+          "provenance": "PDF_OUTLINE"
+        },
+        {
+          "title": "1 Introduction",
+          "page": 21,
+          "chars": 4805,
+          "provenance": "PDF_OUTLINE"
+        },
+        {
+          "title": "1.1 What Is a Design Pattern?",
+          "page": 22,
+          "chars": 5262,
+          "provenance": "PDF_OUTLINE"
+        },
+        {
+          "title": "1.2 Design Patterns in Smalltalk MVC",
+          "page": 24,
+          "chars": 4354,
+          "provenance": "PDF_OUTLINE"
+        },
+        {
+          "title": "1.3 Describing Design Patterns",
+          "page": 26,
+          "chars": 3288,
+          "provenance": "PDF_OUTLINE"
+        },
+        {
+          "title": "1.4 The Catalog of Design Patterns",
+          "page": 28,
+          "chars": 3988,
+          "provenance": "PDF_OUTLINE"
+        },
+        {
+          "title": "1.5 Organizing the Catalog",
+          "page": 29,
+          "chars": 3261,
+          "provenance": "PDF_OUTLINE"
+        }
+      ]
+    },
+    {
+      "book": "Fundamentals of Software Architecture.pdf",
+      "durationMs": 818,
+      "totalPages": 265,
+      "totalChars": 524438,
+      "unitsCount": 21,
+      "numberedChapters": 20,
+      "expectedChapters": 20,
+      "chapterRecall": 1,
+      "chapterPrecision": 1,
+      "boundaryAccuracy": 1,
+      "watermarksRemaining": 0,
+      "brokenKerningRatePct": 0.492,
+      "frontMatterInversions": [],
+      "nonMonotonicOffsets": [],
+      "samePageChapterCollisions": [],
+      "tinyNumberedChapters": [],
+      "entityLeaks": [],
+      "passed": true,
+      "sampleChapters": [
+        {
+          "title": "Chapter 1. Introduction",
+          "page": 3,
+          "chars": 40327,
+          "provenance": "HEADING"
+        },
+        {
+          "title": "Chapter 2. Architectural Thinking",
+          "page": 19,
+          "chars": 23489,
+          "provenance": "HEADING"
+        },
+        {
+          "title": "Chapter 3. Modularity",
+          "page": 31,
+          "chars": 31679,
+          "provenance": "HEADING"
+        },
+        {
+          "title": "Chapter 4. Architecture Characteristics Defined",
+          "page": 46,
+          "chars": 21483,
+          "provenance": "HEADING"
+        },
+        {
+          "title": "Chapter 5. Identifying Architectural Characteristics",
+          "page": 55,
+          "chars": 25083,
+          "provenance": "HEADING"
+        },
+        {
+          "title": "Chapter 6. Measuring and Governing Architecture Characteristics",
+          "page": 64,
+          "chars": 24088,
+          "provenance": "HEADING"
+        },
+        {
+          "title": "Chapter 7. Scope of Architecture Characteristics",
+          "page": 75,
+          "chars": 17448,
+          "provenance": "HEADING"
+        },
+        {
+          "title": "Chapter 8. Component-Based Thinking",
+          "page": 81,
+          "chars": 32804,
+          "provenance": "HEADING"
+        },
+        {
+          "title": "Chapter 9. Foundations",
+          "page": 98,
+          "chars": 24024,
+          "provenance": "HEADING"
+        },
+        {
+          "title": "Chapter 10. Layered Architecture Style",
+          "page": 108,
+          "chars": 17733,
+          "provenance": "HEADING"
+        }
+      ]
+    },
+    {
+      "book": "Grokking_Algorithms.pdf",
+      "durationMs": 847,
+      "totalPages": 258,
+      "totalChars": 238510,
+      "unitsCount": 134,
+      "numberedChapters": 18,
+      "expectedChapters": 12,
+      "chapterRecall": 1,
+      "chapterPrecision": 1,
+      "boundaryAccuracy": 1,
+      "watermarksRemaining": 0,
+      "brokenKerningRatePct": 0.847,
+      "frontMatterInversions": [],
+      "nonMonotonicOffsets": [],
+      "samePageChapterCollisions": [],
+      "tinyNumberedChapters": [],
+      "entityLeaks": [],
+      "passed": true,
+      "sampleChapters": [
+        {
+          "title": "contents",
+          "page": 8,
+          "chars": 3387,
+          "provenance": "PDF_OUTLINE"
+        },
+        {
+          "title": "preface",
+          "page": 14,
+          "chars": 1691,
+          "provenance": "PDF_OUTLINE"
+        },
+        {
+          "title": "acknowledgments",
+          "page": 15,
+          "chars": 1841,
+          "provenance": "PDF_OUTLINE"
+        },
+        {
+          "title": "about this book",
+          "page": 16,
+          "chars": 6751,
+          "provenance": "PDF_OUTLINE"
+        },
+        {
+          "title": "Chapter 1 Introduction to Algorithms",
+          "page": 20,
+          "chars": 1783,
+          "provenance": "PDF_OUTLINE"
+        },
+        {
+          "title": "What you’ll learn about solving problems",
+          "page": 21,
+          "chars": 1314,
+          "provenance": "PDF_OUTLINE"
+        },
+        {
+          "title": "Binary search",
+          "page": 22,
+          "chars": 1802,
+          "provenance": "PDF_OUTLINE"
+        },
+        {
+          "title": "A better way to search",
+          "page": 24,
+          "chars": 4644,
+          "provenance": "PDF_OUTLINE"
+        },
+        {
+          "title": "Running time",
+          "page": 29,
+          "chars": 863,
+          "provenance": "PDF_OUTLINE"
+        },
+        {
+          "title": "Big O notation",
+          "page": 29,
+          "chars": 367,
+          "provenance": "PDF_OUTLINE"
+        }
+      ]
+    },
+    {
+      "book": "Implementing Domain-Driven Design.pdf",
+      "durationMs": 413,
+      "totalPages": 109,
+      "totalChars": 222970,
+      "unitsCount": 9,
+      "numberedChapters": 1,
+      "expectedChapters": 1,
+      "chapterRecall": 1,
+      "chapterPrecision": 1,
+      "boundaryAccuracy": 1,
+      "watermarksRemaining": 0,
+      "brokenKerningRatePct": 0.608,
+      "frontMatterInversions": [],
+      "nonMonotonicOffsets": [],
+      "samePageChapterCollisions": [],
+      "tinyNumberedChapters": [],
+      "entityLeaks": [],
+      "passed": true,
+      "sampleChapters": [
+        {
+          "title": "Contents",
+          "page": 10,
+          "chars": 17695,
+          "provenance": "PDF_OUTLINE"
+        },
+        {
+          "title": "Foreword",
+          "page": 18,
+          "chars": 2783,
+          "provenance": "PDF_OUTLINE"
+        },
+        {
+          "title": "Preface",
+          "page": 20,
+          "chars": 24336,
+          "provenance": "PDF_OUTLINE"
+        },
+        {
+          "title": "Acknowledgments",
+          "page": 30,
+          "chars": 7347,
+          "provenance": "PDF_OUTLINE"
+        },
+        {
+          "title": "About the Author",
+          "page": 34,
+          "chars": 967,
+          "provenance": "PDF_OUTLINE"
+        },
+        {
+          "title": "Guide to This Book",
+          "page": 36,
+          "chars": 9993,
+          "provenance": "PDF_OUTLINE"
+        },
+        {
+          "title": "Chapter 10: Aggregates",
+          "page": 44,
+          "chars": 86831,
+          "provenance": "PDF_OUTLINE"
+        },
+        {
+          "title": "Index",
+          "page": 86,
+          "chars": 64450,
+          "provenance": "PDF_OUTLINE"
+        }
+      ]
+    },
+    {
+      "book": "Linux.Kernel.Development.3rd.Edition.pdf",
+      "durationMs": 1589,
+      "totalPages": 467,
+      "totalChars": 1005509,
+      "unitsCount": 293,
+      "numberedChapters": 15,
+      "expectedChapters": 15,
+      "chapterRecall": 1,
+      "chapterPrecision": 1,
+      "boundaryAccuracy": 1,
+      "watermarksRemaining": 0,
+      "brokenKerningRatePct": 0.751,
+      "frontMatterInversions": [],
+      "nonMonotonicOffsets": [],
+      "samePageChapterCollisions": [],
+      "tinyNumberedChapters": [],
+      "entityLeaks": [],
+      "passed": true,
+      "sampleChapters": [
+        {
+          "title": "Table of Contents",
+          "page": 8,
+          "chars": 28344,
+          "provenance": "PDF_OUTLINE"
+        },
+        {
+          "title": "1 Introduction to the Linux Kernel",
+          "page": 28,
+          "chars": 3858,
+          "provenance": "PDF_OUTLINE"
+        },
+        {
+          "title": "Along Came Linus: Introduction to Linux",
+          "page": 30,
+          "chars": 4584,
+          "provenance": "PDF_OUTLINE"
+        },
+        {
+          "title": "Overview of Operating Systems and Kernels",
+          "page": 31,
+          "chars": 5979,
+          "provenance": "PDF_OUTLINE"
+        },
+        {
+          "title": "Linux Versus Classic Unix Kernels",
+          "page": 33,
+          "chars": 6641,
+          "provenance": "PDF_OUTLINE"
+        },
+        {
+          "title": "Linux Kernel Versions",
+          "page": 35,
+          "chars": 4064,
+          "provenance": "PDF_OUTLINE"
+        },
+        {
+          "title": "The Linux Kernel Development Community",
+          "page": 37,
+          "chars": 954,
+          "provenance": "PDF_OUTLINE"
+        },
+        {
+          "title": "Before We Begin",
+          "page": 37,
+          "chars": 2697,
+          "provenance": "PDF_OUTLINE"
+        },
+        {
+          "title": "2 Getting Started with the Kernel",
+          "page": 38,
+          "chars": 434,
+          "provenance": "PDF_OUTLINE"
+        },
+        {
+          "title": "Installing the Kernel Source",
+          "page": 39,
+          "chars": 1318,
+          "provenance": "PDF_OUTLINE"
+        }
+      ]
+    },
+    {
+      "book": "The Pragmatic Programmer Your Journey to Mastery, 20th Anniversary Edition by Andrew Hunt David Hurst Thomas (z-lib.org).pdf",
+      "durationMs": 1454,
+      "totalPages": 497,
+      "totalChars": 583887,
+      "unitsCount": 78,
+      "numberedChapters": 63,
+      "expectedChapters": 9,
+      "chapterRecall": 1,
+      "chapterPrecision": 1,
+      "boundaryAccuracy": 1,
+      "watermarksRemaining": 0,
+      "brokenKerningRatePct": 0.813,
+      "frontMatterInversions": [],
+      "nonMonotonicOffsets": [],
+      "samePageChapterCollisions": [],
+      "tinyNumberedChapters": [],
+      "entityLeaks": [],
+      "passed": true,
+      "sampleChapters": [
+        {
+          "title": "Foreword",
+          "page": 13,
+          "chars": 5568,
+          "provenance": "PDF_OUTLINE"
+        },
+        {
+          "title": "Preface to the Second Edition",
+          "page": 17,
+          "chars": 2709,
+          "provenance": "PDF_OUTLINE"
+        },
+        {
+          "title": "How the Book Is Organized",
+          "page": 20,
+          "chars": 1091,
+          "provenance": "PDF_OUTLINE"
+        },
+        {
+          "title": "What’s in a Name?",
+          "page": 21,
+          "chars": 1641,
+          "provenance": "PDF_OUTLINE"
+        },
+        {
+          "title": "Source Code and Other Resources",
+          "page": 22,
+          "chars": 297,
+          "provenance": "PDF_OUTLINE"
+        },
+        {
+          "title": "Send Us Feedback",
+          "page": 23,
+          "chars": 84,
+          "provenance": "PDF_OUTLINE"
+        },
+        {
+          "title": "Second Edition Acknowledgments",
+          "page": 24,
+          "chars": 1314,
+          "provenance": "PDF_OUTLINE"
+        },
+        {
+          "title": "From the Preface to the First Edition",
+          "page": 26,
+          "chars": 2459,
+          "provenance": "PDF_OUTLINE"
+        },
+        {
+          "title": "Who Should Read This Book?",
+          "page": 28,
+          "chars": 761,
+          "provenance": "PDF_OUTLINE"
+        },
+        {
+          "title": "What Makes a Pragmatic Programmer?",
+          "page": 29,
+          "chars": 3002,
+          "provenance": "PDF_OUTLINE"
+        }
+      ]
+    },
+    {
+      "book": "The.Go.Programming.Language.pdf",
+      "durationMs": 2616,
+      "totalPages": 400,
+      "totalChars": 792500,
+      "unitsCount": 14,
+      "numberedChapters": 13,
+      "expectedChapters": 13,
+      "chapterRecall": 1,
+      "chapterPrecision": 1,
+      "boundaryAccuracy": 1,
+      "watermarksRemaining": 0,
+      "brokenKerningRatePct": 0.718,
+      "frontMatterInversions": [],
+      "nonMonotonicOffsets": [],
+      "samePageChapterCollisions": [],
+      "tinyNumberedChapters": [],
+      "entityLeaks": [],
+      "passed": true,
+      "sampleChapters": [
+        {
+          "title": "1. Tutorial",
+          "page": 20,
+          "chars": 51125,
+          "provenance": "HEADING"
+        },
+        {
+          "title": "2. Program Structure",
+          "page": 46,
+          "chars": 50009,
+          "provenance": "HEADING"
+        },
+        {
+          "title": "3. Basic Data Types",
+          "page": 70,
+          "chars": 59690,
+          "provenance": "HEADING"
+        },
+        {
+          "title": "4. Composite Types",
+          "page": 100,
+          "chars": 68451,
+          "provenance": "HEADING"
+        },
+        {
+          "title": "5. Functions",
+          "page": 138,
+          "chars": 66737,
+          "provenance": "HEADING"
+        },
+        {
+          "title": "6. Methods",
+          "page": 174,
+          "chars": 31563,
+          "provenance": "HEADING"
+        },
+        {
+          "title": "7. Interfaces",
+          "page": 190,
+          "chars": 90852,
+          "provenance": "HEADING"
+        },
+        {
+          "title": "8. Goroutines and Channels",
+          "page": 236,
+          "chars": 77992,
+          "provenance": "HEADING"
+        },
+        {
+          "title": "9. Concurrency with Shared Variables",
+          "page": 277,
+          "chars": 53765,
+          "provenance": "HEADING"
+        },
+        {
+          "title": "10. Packages and the Go Tool",
+          "page": 302,
+          "chars": 37274,
+          "provenance": "HEADING"
+        }
+      ]
+    }
+  ]
+}

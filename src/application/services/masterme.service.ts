@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { Concept, ConceptRelation, ConceptConfidence } from '../domain/concept';
-import type { AnswerAssistance, ConceptPerformance, EdgeCaseChallenge, IsomorphicProblem, StudySession } from '../domain/assessment';
+import type { AnswerAssistance, ConceptPerformance, EdgeCaseChallenge, GuidanceLevel, IsomorphicProblem, StudyGuidance, StudySession } from '../domain/assessment';
 import type { MaterialKind, MaterialSummary, StudyMaterial, SupportedLocale } from '../domain/material';
 import type { PracticeProject } from '../domain/practice-project';
 import {
@@ -8,12 +8,13 @@ import {
   StudySessionAggregate,
 } from '../domain/study-session';
 import type { MasterMeRepository } from '../repositories/masterme.repository';
-import { independentAssistance } from '../domain/assessment';
+import { guidanceAssistance, independentAssistance, mergeAnswerAssistance } from '../domain/assessment';
 import type {
   CreateMaterialCommand,
   KnowledgeMapConcept,
   PracticeContext,
   PracticeFocusCommand,
+  StudyGuidanceView,
 } from '../contracts/masterme.service';
 import {
   ConflictError,
@@ -35,6 +36,7 @@ const now = (): string => new Date().toISOString();
 const QUESTION_BUNDLE_VERSION = 'question-bundle-v3';
 const PRACTICE_PROMPT_VERSION = 'practice-project-v4';
 const EVALUATION_PROMPT_VERSION = 'evaluation-v2';
+const STUDY_GUIDANCE_VERSION = 'study-guidance-v1';
 type RecentLearningGap = { conceptId: string; activityType: string; diagnosis: string; createdAt: string };
 const withActivityNeeds = (performance: ConceptPerformance[], gaps: RecentLearningGap[]): ConceptPerformance[] => {
   const active = new Set(gaps.filter((gap) => gap.activityType === 'APPLICATION' || gap.activityType === 'REASONING').map((gap) => gap.conceptId));
@@ -374,6 +376,82 @@ export class MasterMeService {
     );
   }
 
+  public async getStudyGuidance(sessionId: string, ownerId: string): Promise<StudyGuidanceView | null> {
+    const { session, concept } = await this.ownedGuidanceSession(sessionId, ownerId);
+    const inputHash = this.studyGuidanceHash(session, concept);
+    const level = await this.repository.findStudyGuidanceUse(inputHash);
+    if (!level) return null;
+    const guidance = await this.repository.findStudyGuidance(inputHash);
+    if (!guidance) throw new ConflictError('A ajuda salva está indisponível. Tente novamente.');
+    this.assertGroundedGuidance(guidance, concept.sourceExcerpt);
+    return this.guidanceView(guidance, level);
+  }
+
+  public async revealStudyGuidance(sessionId: string, ownerId: string, level: GuidanceLevel): Promise<StudyGuidanceView> {
+    const { session, concept } = await this.ownedGuidanceSession(sessionId, ownerId);
+    this.applySessionRule(() => StudySessionAggregate.rehydrate(session).assertCanAnswerInitially());
+    const inputHash = this.studyGuidanceHash(session, concept);
+    const [cached, previousLevel] = await Promise.all([
+      this.repository.findStudyGuidance(inputHash),
+      this.repository.findStudyGuidanceUse(inputHash),
+    ]);
+    if (cached && previousLevel && previousLevel >= level) {
+      this.assertGroundedGuidance(cached, concept.sourceExcerpt);
+      return this.guidanceView(cached, previousLevel);
+    }
+    let revealed: StudyGuidanceView | null = null;
+    await this.mutateSession(session, this.hash({ version: STUDY_GUIDANCE_VERSION, inputHash, level }), async (claimed) => {
+      this.applySessionRule(() => StudySessionAggregate.rehydrate(claimed).assertCanAnswerInitially());
+      let guidance = cached;
+      if (!guidance) {
+        const generated = await this.llm.generateStudyGuidance(concept, claimed.question);
+        this.assertGroundedGuidance(generated, concept.sourceExcerpt);
+        await this.repository.saveStudyGuidance(concept.materialId, inputHash, generated);
+        guidance = (await this.repository.findStudyGuidance(inputHash)) ?? generated;
+      }
+      this.assertGroundedGuidance(guidance, concept.sourceExcerpt);
+      // Persist exposure before sending help. If session completion fails, this
+      // ledger still prevents the later answer from claiming independence.
+      const exposedLevel = await this.repository.recordStudyGuidanceUse(concept.materialId, inputHash, level);
+      revealed = this.guidanceView(guidance, exposedLevel);
+      return { ...claimed, updatedAt: now() };
+    });
+    if (!revealed) throw new ConflictError('Não foi possível abrir a ajuda.');
+    return revealed;
+  }
+
+  private async ownedGuidanceSession(sessionId: string, ownerId: string): Promise<{ session: StudySession; concept: Concept }> {
+    const session = await this.getSession(sessionId);
+    if (!(await this.repository.conceptBelongsToOwner(session.conceptId, ownerId))) this.throwNotFound('Sessão');
+    return { session, concept: await this.requireConcept(session.conceptId) };
+  }
+
+  private studyGuidanceHash(session: StudySession, concept: Concept): string {
+    return this.hash({
+      version: STUDY_GUIDANCE_VERSION,
+      sessionId: session.id,
+      conceptId: concept.id,
+      question: session.question,
+      sourceExcerpt: concept.sourceExcerpt,
+    });
+  }
+
+  private assertGroundedGuidance(guidance: StudyGuidance, sourceExcerpt: string): void {
+    if (guidance.hints.length !== 2 || guidance.workedExample.steps.length < 1 || guidance.workedExample.steps.length > 5 ||
+      !guidance.workedExample.conclusion.trim() || [...guidance.hints, ...guidance.workedExample.steps].some((passage) =>
+        !passage.text.trim() || !passage.sourceQuote.trim() || !sourceExcerpt.includes(passage.sourceQuote)))
+      throw new UnprocessableEntityError('A ajuda gerada não possui apoio no trecho de origem.');
+  }
+
+  private guidanceView(guidance: StudyGuidance, level: GuidanceLevel): StudyGuidanceView {
+    return {
+      level,
+      hints: structuredClone(guidance.hints.slice(0, Math.min(level, 2))),
+      workedExample: level === 3 ? structuredClone(guidance.workedExample) : null,
+      assistance: guidanceAssistance(level),
+    };
+  }
+
   public async getConceptSessions(conceptId: string): Promise<StudySession[]> {
     await this.requireConcept(conceptId);
     const sessions = await this.repository.findSessionsByConceptIds([conceptId]);
@@ -409,13 +487,15 @@ export class MasterMeService {
       answer,
     });
     const updated = await this.mutateSession(session, requestHash, async (claimed) => {
+      const exposedLevel = await this.repository.findStudyGuidanceUse(this.studyGuidanceHash(claimed, concept));
+      const recordedAssistance = mergeAnswerAssistance(assistance, exposedLevel ? guidanceAssistance(exposedLevel) : {});
       const evaluation =
         (await this.repository.findEvaluation(requestHash)) ??
         (await this.llm.evaluateAnswer(concept, claimed.question, answer));
       await this.repository.saveEvaluation(requestHash, evaluation);
       const current = StudySessionAggregate.rehydrate(claimed);
       this.applySessionRule(() =>
-        current.recordInitialAnswer(answer, evaluation, now(), assistance),
+        current.recordInitialAnswer(answer, evaluation, now(), recordedAssistance),
       );
       return current.snapshot();
     });
@@ -721,6 +801,9 @@ export class MasterMeService {
   ): Promise<PracticeFocus> {
     const allConcepts = await this.getConcepts(materialId);
     const excluded = new Set(input.excludedConceptIds ?? []);
+    if (input.focusMode !== 'MANUAL') {
+      for (const id of await this.repository.findHiddenConceptIds(materialId)) excluded.add(id);
+    }
     const concepts = allConcepts.filter((concept) => !excluded.has(concept.id));
     if (!concepts.length)
       throw new ConflictError(

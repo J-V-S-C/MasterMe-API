@@ -37,6 +37,10 @@ export const AnswerBodySchema = z.object({
 });
 export type AnswerBody = z.infer<typeof AnswerBodySchema>;
 
+export const StudyGuidanceBodySchema = z.object({
+  level: z.union([z.literal(1), z.literal(2), z.literal(3)]),
+}).strict();
+
 export const ConfidenceBodySchema = z.object({ value: ConfidenceValueSchema });
 export type ConfidenceBody = z.infer<typeof ConfidenceBodySchema>;
 

@@ -8,6 +8,7 @@ import {
   IdParamsSchema,
   LocaleBodySchema,
   MaterialKindBodySchema,
+  StudyGuidanceBodySchema,
 } from '../../schemas/http.schema';
 import { getValidated } from '../../middleware/validate-request';
 import type { IngestionService } from '../ingestion/ingestion.service';
@@ -116,6 +117,19 @@ export class MasterMeController {
   public readonly getSession: RequestHandler = async (_req, res) => {
     const { id } = getValidated(res, 'params', IdParamsSchema);
     res.json({ data: await this.service.getSession(id) });
+  };
+
+  public readonly getStudyGuidance: RequestHandler = async (_req, res) => {
+    const { id } = getValidated(res, 'params', IdParamsSchema);
+    res.json({ data: await this.service.getStudyGuidance(id, res.locals.userId!) });
+  };
+
+  public readonly revealStudyGuidance: RequestHandler = async (_req, res) => {
+    const { id } = getValidated(res, 'params', IdParamsSchema);
+    const { level } = getValidated(res, 'body', StudyGuidanceBodySchema);
+    const guidance = await this.service.revealStudyGuidance(id, res.locals.userId!, level);
+    await this.publish('session.updated', { sessionId: id }, res.locals.userId!);
+    res.json({ data: guidance });
   };
 
   public readonly getConceptSessions: RequestHandler = async (_req, res) => {

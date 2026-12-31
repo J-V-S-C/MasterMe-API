@@ -97,6 +97,19 @@ export const QuestionBundleSchema = z.object({
 })
 export type QuestionBundle = z.infer<typeof QuestionBundleSchema>
 
+const GuidancePassageSchema = z.object({
+  text: z.string().trim().min(1).max(1200),
+  sourceQuote: z.string().trim().min(1).max(1600),
+});
+export const StudyGuidanceSchema = z.object({
+  hints: z.array(GuidancePassageSchema).length(2),
+  workedExample: z.object({
+    steps: z.array(GuidancePassageSchema).min(1).max(5),
+    conclusion: z.string().trim().min(1).max(1200),
+  }),
+});
+export const StudyGuidanceUseSchema = z.object({ level: z.union([z.literal(1), z.literal(2), z.literal(3)]) });
+
 export const ReducedKnowledgeResponseSchema = z.object({
   fragments: z.array(z.object({
     name: z.string(),

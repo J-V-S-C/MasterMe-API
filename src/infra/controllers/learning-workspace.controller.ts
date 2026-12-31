@@ -1,13 +1,19 @@
 import type { RequestHandler } from 'express';
 import { z } from 'zod';
 import { getValidated } from '../../middleware/validate-request';
-import { Id, MaterialId, OutlinePatch, ReadingPosition, ShelfMaterial, ConceptId, Name, Card, Goal, GoalPatch, Plan, PlanPatch, PlanTaskOrder, TaskBoardOrder, Task, TaskPatch, Relation, Evidence, ActivityAnswer, ActivityPromptQuery, FocusedDrillQuery, Decision, Contestation, DeskQuery, TodayQuery, ReviewReminder, Availability } from '../../schemas/learning-workspace.schema';
+import { Id, MaterialId, OutlinePatch, ReadingPosition, ShelfMaterial, ConceptId, ConceptVisibilityPatch, Name, Card, Goal, GoalPatch, Plan, PlanPatch, PlanTaskOrder, TaskBoardOrder, Task, TaskPatch, Relation, Evidence, ActivityAnswer, ActivityPromptQuery, FocusedDrillQuery, Decision, Contestation, DeskQuery, TodayQuery, ReviewReminder, Availability } from '../../schemas/learning-workspace.schema';
 import type { LearningWorkspaceService } from '../../application/services/learning-workspace.service';
 
 const owner = (value: unknown): string => z.uuid().parse(value);
 
 export class LearningWorkspaceController {
   public constructor(private readonly service: LearningWorkspaceService) {}
+  public readonly conceptVisibility: RequestHandler = async (_req, res) => {
+    res.json({ data: await this.service.conceptVisibility(owner(res.locals.userId), getValidated(res, 'params', MaterialId).materialId) });
+  };
+  public readonly setConceptVisibility: RequestHandler = async (_req, res) => {
+    res.json({ data: await this.service.setConceptVisibility(owner(res.locals.userId), getValidated(res, 'params', ConceptId).conceptId, getValidated(res, 'body', ConceptVisibilityPatch).hidden) });
+  };
   public readonly activityPrompts: RequestHandler = async (_req, res) => {
     res.json({ data: await this.service.activityPrompts(owner(res.locals.userId), getValidated(res, 'params', ConceptId).conceptId, getValidated(res, 'query', ActivityPromptQuery).variant) });
   };

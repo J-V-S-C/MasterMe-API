@@ -218,3 +218,87 @@ test('Markdown preface remains readable before the first heading', () => {
   expect(units[0]!.startOffset).toBe(0);
   expect(units[0]!.endOffset).toBe(units[1]!.startOffset);
 });
+
+test('PDF bookmarks with explicit page numbers anchor to body pages and ignore Preface chapter summaries', () => {
+  const pages = [
+    'Contents\nChapter 10: Aggregates .... 4',
+    'Preface\nChapter 1: Getting Started with DDD\nA brief one-paragraph summary in the preface.\nChapter 2: Domains\nAnother preface summary.',
+    'Acknowledgments\nThanks to reviewers.',
+    'Chapter 10\nAggregates\nReal body content of Aggregates explaining transactional consistency boundaries across entities. '.repeat(25),
+    'Index\nA\nAggregates, 4\nB\nBounded Context, 2',
+  ];
+  const units = derivePdfOutlineUnits(pages, [
+    { title: '&#160;Contents', level: 1, pageNumber: 1 },
+    { title: 'Preface', level: 1, pageNumber: 2 },
+    { title: 'Acknowledgments', level: 1, pageNumber: 3 },
+    { title: 'Chapter 10: Aggregates', level: 1, pageNumber: 4 },
+    { title: 'Index', level: 1, pageNumber: 5 },
+    { title: 'A', level: 2, pageNumber: 5 },
+    { title: 'B', level: 2, pageNumber: 5 },
+  ]);
+  const titles = units.map((u) => u.title).filter(Boolean);
+  expect(titles).toContain('Chapter 10: Aggregates');
+  expect(titles).not.toContain('Chapter 1: Getting Started with DDD');
+  expect(titles).not.toContain('A');
+  expect(titles).not.toContain('B');
+  expect(units.find((u) => u.title === 'Chapter 10: Aggregates')?.pageNumber).toBe(4);
+});
+
+test('TOC-mapped chapters resolve printed page numbers to real body pages when PDF bookmarks are absent', () => {
+  const tocPage = [
+    'Contents',
+    'Preface xi',
+    '1. Tutorial 1',
+    '  1.1. Hello, World 1',
+    '2. Program Structure 3',
+    '  2.1. Names 3',
+  ].join('\n');
+  const pages = [
+    'Cover Page',
+    tocPage,
+    'Preface\nChapter 1 is a tutorial on the basic constructs of Go.\nChapter 2 describes the structural elements of a Go program.',
+    '1. Tutorial\n' + 'This real chapter body explains Go programs, packages, and command-line arguments. '.repeat(30),
+    'Section 1.2 continues the tutorial.',
+    '2. Program Structure\n' + 'This second chapter explains names, declarations, variables, and scope in Go. '.repeat(30),
+  ];
+  const units = derivePdfOutlineUnits(pages, [], [pages[0]!, tocPage]);
+  const chapters = units.filter((u) => u.title);
+  expect(chapters.map((u) => [u.title, u.pageNumber])).toEqual([
+    ['1. Tutorial', 4],
+    ['2. Program Structure', 6],
+  ]);
+});
+
+test('unnumbered TOCs (Chapter N Title / Chapter N\\nTitle) resolve to body headings even with a stray bookmark', () => {
+  const toc1 = [
+    'CONTENTS',
+    'Chapter 1',
+    'What Is Design and Architecture?',
+    'Chapter 2',
+    'A Tale of Two Values',
+  ].join('\n');
+  const toc2 = [
+    'Chapter 10 ISP: The Interface Segregation Principle',
+    'ISP and Language',
+    'Chapter 11 DIP: The Dependency Inversion Principle',
+    'Stable Abstractions',
+  ].join('\n');
+  const pages = [
+    'Cover Page',
+    toc1,
+    toc2,
+    'WHAT IS DESIGN AND ARCHITECTURE?\n' + 'Architecture and design are the same thing. '.repeat(30),
+    'A TALE OF TWO VALUES\n' + 'Every software system provides two different values. '.repeat(30),
+    'ISP: THE INTERFACE SEGREGATION PRINCIPLE\n' + 'Do not depend on things you do not need. '.repeat(30),
+    'DIP: THE DEPENDENCY INVERSION PRINCIPLE\n' + 'Source code dependencies refer only to abstractions. '.repeat(30),
+  ];
+  const strayOutline = [{ title: 'Blank Page', level: 1, pageNumber: 1 }];
+  const units = derivePdfOutlineUnits(pages, strayOutline, [pages[0]!, toc1, toc2]);
+  const chapters = units.filter((u) => u.title);
+  expect(chapters.map((u) => [u.title, u.pageNumber])).toEqual([
+    ['Chapter 1. What Is Design and Architecture?', 4],
+    ['Chapter 2. A Tale of Two Values', 5],
+    ['Chapter 10. ISP: The Interface Segregation Principle', 6],
+    ['Chapter 11. DIP: The Dependency Inversion Principle', 7],
+  ]);
+});

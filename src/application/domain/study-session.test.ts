@@ -14,6 +14,14 @@ const challenge = { scenario: 'Limite', edgeCaseTested: 'Premissa', question: 'E
 const at = '2026-10-15T01:00:00.000Z';
 
 describe('StudySessionAggregate', () => {
+  test('positive assistance metadata cannot be recorded as an independent answer', () => {
+    const session = StudySessionAggregate.rehydrate(initial());
+    session.recordInitialAnswer('Minha explicação', passed, at, { assisted: false, assistanceLevel: 2, hintsUsed: [], solutionRevealed: false });
+    expect(session.snapshot().attempts[0]).toMatchObject({ assisted: true, assistanceLevel: 2 });
+    session.requestEdgeCase(challenge, at);
+    session.recordEdgeCaseAnswer('Minha resposta no limite', passed, at, { assisted: false, assistanceLevel: 0, hintsUsed: [], solutionRevealed: true });
+    expect(session.snapshot().attempts[1]).toMatchObject({ assisted: true, assistanceLevel: 4, solutionRevealed: true });
+  });
   test('approval completes the explanation without creating an edge case', () => {
     const session = StudySessionAggregate.rehydrate(initial());
     session.recordInitialAnswer('Minha explicação', passed, at);

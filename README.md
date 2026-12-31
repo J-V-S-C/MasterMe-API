@@ -71,17 +71,19 @@ prisma/migrations/ database changes
 
 ## From upload to concepts
 
-1. `POST /api/materials/upload` checks the file and ownership. PDF, Markdown, and TXT are accepted up to 20 MiB; PDFs can have up to 800 pages and need selectable text. Pasted text uses `POST /api/materials`.
-2. The API extracts readable text, stores it in `study_materials`, saves the original upload in file storage, and records any source headings as `material_units`. It creates a `processing_jobs` row and returns `202` with the pending material; concept extraction continues in the worker.
-3. The worker claims the job from PostgreSQL. For books, it uses usable chapter headings when available; otherwise it processes bounded parts of the text. It divides selected text into passages with source positions, sends batches to Gemini, and checks the structured response against the source. The model proposes concepts; the backend validates and selects them.
-4. The worker saves concepts and their source positions. Long books can retain completed chapter checkpoints, so a retry can skip finished chapters. A successful re-extraction activates a new version while earlier study sessions remain linked to their original concepts.
-5. The browser receives progress through `/api/events` (SSE), with saved events for reconnection and status polling as a fallback. The source passage can then be shown beside a concept or question.
+1. `POST /api/materials/upload` checks the file and ownership. PDF (selectable text, up to 800 pages), DRM-free EPUB, Markdown, and TXT are accepted up to 20 MiB. Pasted text uses `POST /api/materials`.
+2. The API extracts readable text and chapter headings (`material_units`), stores the material in `study_materials` with `processing_status = 'READY'`, and returns `202` immediately so the reader can open the book with zero wait and zero upfront AI cost.
+3. On demand per chapter, the Reader Companion endpoints serve deterministic reflowable prose (`GET /api/reader/materials/:materialId/reflow`, 0 credits), cached 3-Pass Chapter Blueprints with inline micro-checks (`POST /api/reader/materials/:materialId/blueprint`, 1 credit on cache miss / 0 on cache hit), and zero-spoiler passage explanations (`POST /api/reader/materials/:materialId/explain-passage`, 1 credit on cache miss / 0 on cache hit).
+4. Long-term retention cards saved from inline micro-checks or paragraphs use `POST /api/learning/materials/:materialId/study-cards` (with `activate: true` for immediate scheduling), `GET /api/learning/reviews/queue`, and `GET /api/learning/reviews/stats` (0 credits).
+5. Legacy whole-book concept extraction (`POST /api/materials/:id/extract`) remains available for backward compatibility via the PostgreSQL worker queue and `/api/events` (SSE).
 
 A source heading guides where to process text; it is not itself a concept or proof of one. Passage boundaries limit how much text a model call receives. The original text remains available for reading and source checks. The API documentation at `/docs` in development and `src/docs/openapi.ts` provide route details.
 
 ## Study, planning, and credits
 
 A concept's first question set can be generated together and reused for later activities. Answers receive `PASSED`, `INCOMPLETE`, or `LOGICAL_BREAK` feedback for that attempt. Confidence, task completion, explanations, application, and recall are stored as different evidence. A learner may contest a diagnosis; the original evaluation stays in history. Reviews and Today suggestions use backend rules and do not silently create tasks.
+
+Initial explanation questions also offer optional progressive guidance: two hints followed by an explicit worked-answer reveal. Guidance uses the exact saved question and original concept excerpt, with quoted source support checked before saving. The first request generates one cached guidance set through the existing `QUESTION_SET_GENERATION` credit budget; reading it or opening further cached steps costs no additional credit. Only already opened content is returned. The API saves the highest opened step before returning it and merges that record into answer assistance, including after refresh or from another tab. Revealing the worked answer records `solutionRevealed`; it cannot count as independent retrieval. Explanation approval remains local to the answer, and guidance does not create tasks or change earlier judgments.
 
 Gemini output is treated as untrusted data: responses must match the expected schema, refer to existing source passages, and use valid concept references. These checks catch structural problems, but a generated question or diagnosis can still be wrong. Identical cached generations can be reused without another provider call.
 
@@ -120,3 +122,17 @@ api.example.com {
 ```
 
 See `src/docs/openapi.ts` or the local `/docs` page for the full HTTP contract. The [frontend repository](https://github.com/J-V-S-C/MasterMe-Front) documents the browser experience.
+
+## API reference
+
+All routes below require the owner's Supabase bearer token. Session IDs belonging to another account return `404`. The remaining route contracts are in `src/docs/openapi.ts` and the development `/docs` interface.
+
+| Method and route | Contract | AI credits | Execution and realtime |
+| --- | --- | --- | --- |
+| `GET /api/sessions/:id/guidance` | Previously opened hints/worked answer, or `null`; no unseen answer content | 0 | Synchronous, `no-store`; no state changes |
+| `POST /api/sessions/:id/guidance` | Strict `{ level: 1 \| 2 \| 3 }`; hints at 1/2, explicit worked-answer reveal at 3; returns the highest saved exposure | 1 per actual provider attempt; cached steps 0 | Synchronous, `no-store`; serialized against answers with the session lease; emits `session.updated` through authenticated SSE |
+| `POST /api/sessions/:id/answers` | Explanation answer and optional declared assistance; server merges saved guidance exposure before recording the attempt | 1 per actual evaluation attempt; cached evaluation 0 | Synchronous, `no-store`; immutable attempts and versioned session lease; emits `session.updated` through authenticated SSE |
+
+Guidance is currently for initial explanations; edge-case questions and other activity prompts keep their existing assistance contracts. On `SESSION_CONFLICT`, reload the session and retry without discarding the draft. Invalid source quotes or malformed generated guidance fail visibly; no generic hint or worked answer is substituted. A lost response can be recovered through the GET route. Material deletion cascades to generated guidance and its exposure records through `generated_artifacts`.
+
+Guidance rollout reuses existing additive artifact storage and requires no schema migration or new environment variables. To roll back the feature, disable new guidance controls and POST requests while retaining the read and assistance-merge paths for sessions that already used help. Keep the saved artifacts; deleting them or reverting the merge path would lose the provenance of previously revealed answers. Run the owner's compatibility, concurrency, source-quality and UI acceptance gates before production promotion.
