@@ -20,6 +20,9 @@ const passed: Evaluation = {
   feedback: 'Correto.',
 };
 class ApiFakeLlm implements MasterMeLlmGateway {
+  public async generateStudyGuidance(): Promise<import('../../../application/domain/assessment').StudyGuidance> {
+    throw new Error('Not used.');
+  }
   public async generateQuestionBundle(_concept: Concept): Promise<import('../../../schemas/llm.schema').QuestionBundle> {
     return {
       explanation: { text: 'Como o contrato protege a política quando os detalhes variam?', targetPremise: 'Detalhes variam.', expectedReasoningSteps: ['Identificar a política.', 'Explicar a substituição.'], learningObjective: 'Explicar o contrato.', requiredIdeas: ['Política estável', 'Detalhe substituível'], commonMisconceptions: [] },

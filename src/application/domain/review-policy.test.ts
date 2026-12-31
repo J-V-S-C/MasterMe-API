@@ -67,6 +67,14 @@ describe('review policy', () => {
     })).toBeNull();
   });
 
+  test('an early independent repeat does not count as delayed retrieval', () => {
+    const previous = { intervalDays: 7, reviewCount: 2, dueAt: days(2) };
+    expect(decideReview({ status: 'PASSED', activityType: 'RETENTION', assisted: false, at, previous })).toBeNull();
+    expect(decideReview({ status: 'PASSED', activityType: 'RETENTION', assisted: false, at: days(2), previous })).toMatchObject({ intervalDays: 14, reviewCount: 3 });
+    expect(decideReview({ status: 'INCOMPLETE', activityType: 'RETENTION', assisted: false, at, previous })).toEqual({ intervalDays: 1, reviewCount: 0, dueAt: days(1) });
+    expect(decideReview({ status: 'PASSED', activityType: 'RETENTION', assisted: true, at, previous })).toEqual({ intervalDays: 1, reviewCount: 0, dueAt: days(1) });
+  });
+
   test('self-reported and contested evidence cannot create a review', () => {
     expect(decideReview({ status: 'SELF_REPORTED', activityType: 'RETENTION', assisted: false, at })).toBeNull();
     expect(decideReview({ status: 'CONTESTED', activityType: 'RETENTION', assisted: false, at })).toBeNull();

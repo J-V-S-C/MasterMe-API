@@ -13,10 +13,23 @@ import { PostgresMasterMeRepository } from '../../repositories/postgres/postgres
 import type { ExtractedKnowledge } from '../../../schemas/llm.schema';
 import type { MasterMeLlmGateway } from '../../../application/ports/llm.gateway';
 import { MasterMeService } from '../../../application/services/masterme.service';
+import { StudySessionAggregate } from '../../../application/domain/study-session';
 import { MasterMeController } from '../../controllers/masterme.controller';
 import { testSecurity } from './test-security';
 
 class EmptyFakeLlm implements MasterMeLlmGateway {
+  public async generateStudyGuidance(): Promise<import('../../../application/domain/assessment').StudyGuidance> {
+    return {
+      hints: [
+        { text: 'Think about what happens to earlier writes.', sourceQuote: 'rolls back all writes' },
+        { text: 'Consider the boundary around the operations.', sourceQuote: 'one transaction' },
+      ],
+      workedExample: {
+        steps: [{ text: 'Keep the related writes together so a failure undoes both.', sourceQuote: 'rolls back all writes' }],
+        conclusion: 'A failed transfer leaves both balances unchanged.',
+      },
+    };
+  }
   public async generateQuestionBundle(_concept: Concept): Promise<import('../../../schemas/llm.schema').QuestionBundle> {
     throw new Error('Not used in this test.');
   }
@@ -86,6 +99,91 @@ const withServer = async (
 };
 
 describe('guided study routes', () => {
+  const seedGuidanceSession = (repository: InMemoryMasterMeRepository, ownerId = '11111111-1111-4111-8111-111111111111') => {
+    const materialId = '33333333-3333-4333-8333-333333333333';
+    const conceptId = '44444444-4444-4444-8444-444444444444';
+    const sessionId = '55555555-5555-4555-8555-555555555555';
+    const at = '2026-11-23T12:00:00.000Z';
+    const source = 'A transfer uses one transaction. A failure rolls back all writes.';
+    repository.saveMaterial({ id: materialId, title: 'Transactions', content: source, locale: 'en-US', createdAt: at }, ownerId);
+    repository.saveConcepts([{
+      id: conceptId, materialId, name: 'Atomicity', description: 'Related writes form one operation.',
+      kind: 'AXIOM', sourceExcerpt: source, fundamentalPremises: ['A failure rolls back all writes.'],
+      edgeCases: [], prerequisiteIds: [], nextIds: [], generatedLocale: 'en-US',
+    }]);
+    repository.saveSession(StudySessionAggregate.start({
+      id: sessionId, conceptId, at,
+      question: { text: 'What happens to the balances if a transfer fails midway, and why?', targetPremise: 'Atomicity', expectedReasoningSteps: ['Connect failure with rollback of both writes.'] },
+    }).snapshot());
+    return sessionId;
+  };
+
+  test('opens only requested guidance and restores the highest saved exposure without caching', async () => {
+    const repository = new InMemoryMasterMeRepository();
+    const sessionId = seedGuidanceSession(repository);
+    await withServer(async (baseUrl) => {
+      const endpoint = `${baseUrl}/api/sessions/${sessionId}/guidance`;
+      const initial = await fetch(endpoint);
+      expect(initial.status).toBe(200);
+      expect(initial.headers.get('cache-control')).toBe('no-store');
+      expect(await initial.json()).toEqual({ data: null });
+
+      const open = (level: number) => fetch(endpoint, {
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ level }),
+      });
+      const hint = await open(1);
+      expect(hint.status).toBe(200);
+      expect(hint.headers.get('cache-control')).toBe('no-store');
+      expect(await hint.json()).toMatchObject({ data: {
+        level: 1, hints: [{ text: 'Think about what happens to earlier writes.' }], workedExample: null,
+        assistance: { assisted: true, solutionRevealed: false },
+      } });
+      const reveal = await open(3);
+      expect(reveal.status).toBe(200);
+      expect(await reveal.json()).toMatchObject({ data: {
+        level: 3, workedExample: { conclusion: 'A failed transfer leaves both balances unchanged.' },
+        assistance: { assisted: true, solutionRevealed: true, assistanceLevel: 4 },
+      } });
+      const repeated = await open(1);
+      expect(repeated.status).toBe(200);
+      expect(await repeated.json()).toMatchObject({ data: { level: 3, assistance: { solutionRevealed: true } } });
+      expect(await (await fetch(endpoint)).json()).toMatchObject({ data: { level: 3, assistance: { solutionRevealed: true } } });
+    }, repository);
+  });
+
+  test('validates guidance levels before generation and hides another account session', async () => {
+    const repository = new InMemoryMasterMeRepository();
+    const sessionId = seedGuidanceSession(repository, '22222222-2222-4222-8222-222222222222');
+    await withServer(async (baseUrl) => {
+      const endpoint = `${baseUrl}/api/sessions/${sessionId}/guidance`;
+      const post = (body: object) => fetch(endpoint, {
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+      });
+      for (const body of [{}, { level: 0 }, { level: '1' }, { level: 3, prompt: 'Fake question' }]) {
+        expect((await post(body)).status).toBe(400);
+      }
+      expect((await fetch(endpoint)).status).toBe(404);
+      expect((await post({ level: 1 })).status).toBe(404);
+    }, repository);
+  });
+
+  test('keeps opened guidance readable after approval without allowing new reveals', async () => {
+    const repository = new InMemoryMasterMeRepository();
+    const sessionId = seedGuidanceSession(repository);
+    await withServer(async (baseUrl) => {
+      const endpoint = `${baseUrl}/api/sessions/${sessionId}/guidance`;
+      expect((await fetch(endpoint, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ level: 1 }) })).status).toBe(200);
+      const saved = repository.findSession(sessionId);
+      if (!saved) throw new Error('Expected seeded study session.');
+      const aggregate = StudySessionAggregate.rehydrate(saved);
+      aggregate.recordInitialAnswer('A failure rolls back both writes.', { status: 'PASSED', missingPremises: [], logicalBreak: null, feedback: 'Both writes are undone.' }, '2026-11-23T12:01:00.000Z');
+      repository.saveSession(aggregate.snapshot());
+      expect((await fetch(endpoint)).status).toBe(200);
+      expect(await (await fetch(endpoint)).json()).toMatchObject({ data: { level: 1, workedExample: null } });
+      expect((await fetch(endpoint, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ level: 3 }) })).status).toBe(409);
+    }, repository);
+  });
+
   test('free launch discovery does not advertise unavailable payment routes', async () => {
     await withServer(async (baseUrl) => {
       const response = await fetch(`${baseUrl}/api/`);

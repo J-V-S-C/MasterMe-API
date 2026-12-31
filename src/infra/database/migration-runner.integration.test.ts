@@ -14,6 +14,12 @@ import { PrismaPg } from '@prisma/adapter-pg';
 import { PrismaClient } from '../../generated/prisma/client';
 import { PrismaLearningWorkspaceRepository } from '../repositories/prisma/prisma-learning-workspace.repository';
 import { LearningWorkspaceService } from '../../application/services/learning-workspace.service';
+import { MasterMeService } from '../../application/services/masterme.service';
+import type { MasterMeLlmGateway } from '../../application/ports/llm.gateway';
+import type { StudyGuidance, StudySession } from '../../application/domain/assessment';
+import { PostgresStudyMemoryRepository } from '../repositories/postgres/postgres-study-memory.repository';
+import { StudyMemoryService } from '../../application/services/study-memory.service';
+import type { StudyMemoryGateway } from '../../application/ports/study-memory.gateway';
 import { IngestionService, LocalMaterialStorage } from '../ingestion/ingestion.service';
 import express from 'express';
 import { z } from 'zod';
@@ -51,6 +57,220 @@ const pool = databaseUrl
 
 afterAll(async () => {
   await pool?.end();
+});
+
+integrationTest('concept visibility survives re-extraction and isolates account and chapter preferences in PostgreSQL', async () => {
+  if (!pool) throw new Error('Integration pool is unavailable');
+  const client = await pool.connect();
+  const prisma = new PrismaClient({ adapter: new PrismaPg(pool) });
+  const repository = new PrismaLearningWorkspaceRepository(prisma);
+  const study = new PostgresMasterMeRepository(pool);
+  const ownerId = '11111111-1111-4111-8111-111111111111';
+  const foreignOwnerId = '22222222-2222-4222-8222-222222222222';
+  const materialId = '33333333-3333-4333-8333-333333333333';
+  const oldId = '44444444-4444-4444-8444-444444444444';
+  const newId = '55555555-5555-4555-8555-555555555555';
+  const otherChapterId = '66666666-6666-4666-8666-666666666666';
+  const source = 'A failed transaction rolls back all writes.';
+  const concept = { id: oldId, materialId, name: 'Atomicity', sourceOffset: 50, description: source, kind: 'NODE' as const, sourceExcerpt: source, fundamentalPremises: [source], edgeCases: [], prerequisiteIds: [], nextIds: [], generatedLocale: 'en-US' as const };
+  try {
+    await resetDatabase(client);
+    await runMigrations(client, await projectMigrations());
+    await client.query('INSERT INTO auth.users(id) VALUES ($1),($2)', [ownerId, foreignOwnerId]);
+    await study.saveMaterial({ id: materialId, title: 'Transactions', content: `${' '.repeat(50)}${source}${' '.repeat(500)}`, locale: 'en-US', createdAt: '2026-11-23T12:00:00.000Z' }, ownerId);
+    await client.query("INSERT INTO material_units(id,material_id,ordinal,title,original_title,level,start_offset,end_offset,provenance) VALUES ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',$1,0,'Transactions','Transactions',1,0,300,'HEADING')", [materialId]);
+    await study.saveConcepts([concept]);
+    await study.saveSession({ id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', conceptId: oldId, version: 1, state: 'QUESTION_READY', question: generatedQuestions.explanation, edgeCaseStatus: 'NOT_REQUESTED', edgeCaseChallenge: null, attempts: [], createdAt: '2026-11-23T12:00:00.000Z', updatedAt: '2026-11-23T12:00:00.000Z' });
+    expect(await repository.setConceptVisibility(ownerId, oldId, true)).toEqual({ conceptId: oldId, hidden: true });
+    expect(await repository.setConceptVisibility(ownerId, oldId, true)).toEqual({ conceptId: oldId, hidden: true });
+    await expect(repository.setConceptVisibility(foreignOwnerId, oldId, false)).rejects.toThrow('não encontrado');
+    await expect(repository.conceptVisibility(foreignOwnerId, materialId)).rejects.toThrow('não encontrado');
+    await expect(repository.setConceptVisibility(ownerId, 'ffffffff-ffff-4fff-8fff-ffffffffffff', true)).rejects.toThrow('não encontrado');
+
+    // A repaired index replaces unit UUIDs and shifts offsets, retaining headings.
+    await client.query('DELETE FROM material_units WHERE material_id=$1', [materialId]);
+    await client.query("INSERT INTO material_units(id,material_id,ordinal,title,original_title,level,start_offset,end_offset,provenance) VALUES ('cccccccc-cccc-4ccc-8ccc-cccccccccccc',$1,0,'Renamed Transactions','Transactions',1,100,300,'STUDENT'),('dddddddd-dddd-4ddd-8ddd-dddddddddddd',$1,1,'Concurrency','Concurrency',1,300,550,'HEADING')", [materialId]);
+    const jobId = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
+    await client.query("INSERT INTO processing_jobs(id,material_id,type,status) VALUES($1,$2,'EXTRACT','PROCESSING')", [jobId, materialId]);
+    await study.saveConcepts([{ ...concept, id: newId, name: 'ATOMICITY', sourceOffset: 150 }, { ...concept, id: otherChapterId, sourceOffset: 350 }], [], jobId);
+    expect(new Set((await repository.conceptVisibility(ownerId, materialId)).hiddenConceptIds)).toEqual(new Set([oldId, newId]));
+    expect(await study.findHiddenConceptIds(materialId)).toEqual(new Set([oldId, newId]));
+    expect((await repository.focusedDrillContext(ownerId, materialId)).conceptId).toBe(otherChapterId);
+    expect((await repository.focusedDrillContext(ownerId, materialId, newId)).conceptId).toBe(newId);
+    expect((await study.findSession('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'))?.conceptId).toBe(oldId);
+    await client.query("INSERT INTO review_schedules(id,owner_id,material_id,concept_id,due_at,interval_days) VALUES('ffffffff-ffff-4fff-8fff-ffffffffffff',$1,$2,$3,'2026-11-22',1)", [ownerId, materialId, oldId]);
+    expect(await repository.dueReviews(ownerId, new Date('2026-11-23T12:00:00.000Z'))).toEqual([]);
+
+    // Different concept rows sharing an identity serialize through one preference.
+    await Promise.all([repository.setConceptVisibility(ownerId, oldId, true), repository.setConceptVisibility(ownerId, newId, false)]);
+    expect((await client.query('SELECT hidden FROM concept_visibility_preferences WHERE material_id=$1', [materialId])).rows).toHaveLength(1);
+    await repository.setConceptVisibility(ownerId, newId, false);
+    expect(await repository.conceptVisibility(ownerId, materialId)).toEqual({ hiddenConceptIds: [] });
+    expect(await repository.dueReviews(ownerId, new Date('2026-11-23T12:00:00.000Z'))).toHaveLength(1);
+    await client.query('DELETE FROM study_materials WHERE id=$1', [materialId]);
+    expect((await client.query('SELECT 1 FROM concept_visibility_preferences WHERE material_id=$1', [materialId])).rows).toEqual([]);
+  } finally {
+    await prisma.$disconnect();
+    client.release();
+  }
+});
+
+integrationTest('saved guidance exposure is monotonic and serializes with answers across PostgreSQL connections', async () => {
+  if (!pool) throw new Error('Integration pool is unavailable');
+  const client = await pool.connect();
+  const ownerId = '11111111-1111-4111-8111-111111111111';
+  const foreignOwnerId = '22222222-2222-4222-8222-222222222222';
+  const materialId = '33333333-3333-4333-8333-333333333333';
+  const conceptId = '44444444-4444-4444-8444-444444444444';
+  const sourceExcerpt = 'The caller provides a dependency to the component.';
+  const guidance: StudyGuidance = {
+    hints: [
+      { text: 'Identify who supplies the dependency.', sourceQuote: 'The caller' },
+      { text: 'Connect the caller to the receiving component.', sourceQuote: 'provides a dependency to the component' },
+    ],
+    workedExample: { steps: [{ text: 'The caller supplies the dependency externally.', sourceQuote: sourceExcerpt }], conclusion: 'The component receives its dependency from its caller.' },
+  };
+  const started = Promise.withResolvers<void>();
+  const finish = Promise.withResolvers<void>();
+  let generations = 0;
+  const unused = async (): Promise<never> => { throw new Error('Unexpected provider operation'); };
+  const gateway: MasterMeLlmGateway = {
+    generateStudyGuidance: async () => { generations++; started.resolve(); await finish.promise; return guidance; },
+    generateQuestionBundle: async () => generatedQuestions,
+    evaluateAnswer: async () => ({ status: 'PASSED', missingPremises: [], logicalBreak: null, feedback: 'Correct.' }),
+    extractKnowledge: unused, localizeKnowledge: unused, generateEdgeCaseChallenge: unused,
+    evaluateEdgeCaseAnswer: unused, generatePracticeProject: unused, generateIsomorphicProblem: unused,
+  };
+  try {
+    await resetDatabase(client);
+    await runMigrations(client, await projectMigrations());
+    await client.query('INSERT INTO auth.users(id) VALUES ($1),($2)', [ownerId, foreignOwnerId]);
+    const repository = new PostgresMasterMeRepository(pool);
+    await repository.saveMaterial({ id: materialId, title: 'Dependencies', content: sourceExcerpt, locale: 'en-US', createdAt: '2026-11-23T12:00:00.000Z' }, ownerId);
+    await repository.saveConcepts([{
+      id: conceptId, materialId, name: 'Dependency provision', description: sourceExcerpt, kind: 'NODE', sourceExcerpt,
+      fundamentalPremises: ['The caller supplies the dependency.'], edgeCases: [], prerequisiteIds: [], nextIds: [], generatedLocale: 'en-US',
+    }]);
+    const session: StudySession = {
+      id: '55555555-5555-4555-8555-555555555555', conceptId, version: 1, state: 'QUESTION_READY',
+      question: generatedQuestions.explanation, edgeCaseStatus: 'NOT_REQUESTED', edgeCaseChallenge: null, attempts: [],
+      createdAt: '2026-11-23T12:00:00.000Z', updatedAt: '2026-11-23T12:00:00.000Z',
+    };
+    await repository.saveSession(session);
+    const service = new MasterMeService(repository, gateway);
+    const otherConnection = new MasterMeService(new PostgresMasterMeRepository(pool), gateway);
+    await expect(service.revealStudyGuidance(session.id, foreignOwnerId, 1)).rejects.toThrow('Sessão');
+    expect(await service.getStudyGuidance(session.id, ownerId)).toBeNull();
+    const revealing = service.revealStudyGuidance(session.id, ownerId, 1);
+    await started.promise;
+    try {
+      await expect(otherConnection.evaluateInitialAnswer(session.id, 'The caller supplies the dependency.')).rejects.toThrow('sessão foi atualizada');
+      expect((await repository.findSession(session.id))?.attempts).toHaveLength(0);
+    } finally {
+      finish.resolve();
+    }
+    const first = await revealing;
+    expect(first.hints).toHaveLength(1);
+    expect(first.workedExample).toBeNull();
+    const worked = await otherConnection.revealStudyGuidance(session.id, ownerId, 3);
+    expect(worked.assistance.solutionRevealed).toBe(true);
+    expect(await service.revealStudyGuidance(session.id, ownerId, 1)).toEqual(worked);
+    expect(generations).toBe(1);
+    const exposure = await client.query("SELECT input_hash FROM generated_artifacts WHERE kind='STUDY_GUIDANCE_USE' AND material_id=$1", [materialId]);
+    const inputHash = z.string().parse(exposure.rows[0]?.input_hash);
+    await Promise.all([repository.recordStudyGuidanceUse(materialId, inputHash, 1), repository.recordStudyGuidanceUse(materialId, inputHash, 2)]);
+    expect(await repository.findStudyGuidanceUse(inputHash)).toBe(3);
+    await expect(otherConnection.getStudyGuidance(session.id, foreignOwnerId)).rejects.toThrow('Sessão');
+    const answered = await otherConnection.evaluateInitialAnswer(session.id, 'The caller supplies the dependency externally.', { assisted: false, assistanceLevel: 0, hintsUsed: [], solutionRevealed: false });
+    expect(answered.attempts[0]).toMatchObject({ assisted: true, assistanceLevel: 4, solutionRevealed: true });
+    expect((await repository.findSession(session.id))?.question).toEqual(session.question);
+    expect((await repository.findSession(session.id))?.attempts).toHaveLength(1);
+    const review = await client.query('SELECT interval_days,review_count FROM review_schedules WHERE concept_id=$1', [conceptId]);
+    expect(review.rows).toEqual([{ interval_days: 1, review_count: 0 }]);
+  } finally {
+    finish.resolve();
+    client.release();
+  }
+});
+
+integrationTest('memory cards preserve versions and private reveal/rating history without producing graded evidence', async () => {
+  if (!pool) throw new Error('Integration pool is unavailable');
+  const client = await pool.connect();
+  const ownerId = '11111111-1111-4111-8111-111111111111';
+  const otherOwner = '22222222-2222-4222-8222-222222222222';
+  const materialId = '33333333-3333-4333-8333-333333333333';
+  const unitId = '44444444-4444-4444-8444-444444444444';
+  const conceptId = '55555555-5555-4555-8555-555555555555';
+  const at = new Date('2026-11-23T12:00:00.000Z');
+  const prefix = '📚 Study notes\n';
+  const body = 'Atomicity makes a transaction all or nothing. Isolation separates concurrent transactions. Durability preserves committed changes. Consistency preserves declared invariants. A rollback discards the transaction changes.';
+  let generationCalls = 0;
+  const gateway: StudyMemoryGateway = { generateStudyCards: async (source) => {
+    generationCalls++;
+    return Array.from({ length: 5 }, (_, index) => ({ type: 'BASIC', prompt: `Which guarantee is described by source statement ${index + 1}?`, answer: ['Atomicity', 'Isolation', 'Durability', 'Consistency', 'Rollback'][index] ?? 'Atomicity', sourceExcerpt: source.content, sourceOffset: source.startOffset }));
+  } };
+  try {
+    await resetDatabase(client);
+    await runMigrations(client, await projectMigrations());
+    await client.query('INSERT INTO auth.users(id) VALUES ($1),($2)', [ownerId, otherOwner]);
+    const master = new PostgresMasterMeRepository(pool);
+    await master.saveMaterial({ id: materialId, title: 'Transactions', content: prefix + body, locale: 'en-US', createdAt: at.toISOString() }, ownerId);
+    await client.query("INSERT INTO material_units(id,material_id,ordinal,title,level,start_offset,end_offset,provenance) VALUES ($1,$2,0,'Transactions',1,$3,$4,'HEADING')", [unitId, materialId, prefix.length, prefix.length + body.length]);
+    await master.saveConcepts([{ id: conceptId, materialId, name: 'Atomicity', description: 'Transactions are all or nothing.', kind: 'NODE', sourceExcerpt: body, sourceOffset: prefix.length, fundamentalPremises: ['All changes commit together.'], edgeCases: [], prerequisiteIds: [], nextIds: [], generatedLocale: 'en-US' }]);
+    await master.scheduleReview({ conceptId, activityType: 'COMPREHENSION', status: 'PASSED', assistance: { assisted: false, assistanceLevel: 0, hintsUsed: [], solutionRevealed: false }, at: new Date(at.getTime() - 86_400_000) });
+    const repository = new PostgresStudyMemoryRepository(pool, async () => new Set(), () => at);
+    const service = new StudyMemoryService(repository, gateway);
+    expect((await repository.source(ownerId, materialId, unitId)).content).toBe(body);
+    await expect(service.list(otherOwner, materialId)).rejects.toThrow('Material');
+    const card = await service.create(ownerId, materialId, { unitId, type: 'CLOZE', prompt: '{{c1::Atomicity}} makes a transaction all or nothing.', answer: 'Atomicity', sourceExcerpt: body });
+    expect(card.sourceOffset).toBe(prefix.length);
+    expect(card.state).toBe('DRAFT');
+    const active = await service.revise(ownerId, card.id, { expectedVersion: 1, state: 'ACTIVE' });
+    expect(active.version).toBe(2);
+    const due = await repository.queue(ownerId, 'America/Sao_Paulo', 20, 50, at);
+    expect(due.totalDue).toBe(2);
+    expect(due.items.find((item) => item.kind === 'CARD')).toMatchObject({ front: '[…] makes a transaction all or nothing.', cardVersion: 2 });
+    expect(due.items.find((item) => item.kind === 'OBJECTIVE')).toMatchObject({ conceptId });
+    expect(JSON.stringify(due.items.find((item) => item.kind === 'CARD'))).not.toContain('Atomicity');
+    expect((await new PostgresStudyMemoryRepository(pool, async () => new Set([conceptId]), () => at).queue(ownerId, 'UTC', 20, 50, at)).totalDue).toBe(1);
+    await expect(service.reveal(otherOwner, card.id, '66666666-6666-4666-8666-666666666666', 2)).rejects.toThrow('Cartão');
+    await expect(service.rate(ownerId, card.id, '77777777-7777-4777-8777-777777777777', '88888888-8888-4888-8888-888888888888', 'GOOD')).rejects.toThrow('Revelação');
+    const reveal = await service.reveal(ownerId, card.id, '66666666-6666-4666-8666-666666666666', 2, 'I remembered atomicity.');
+    expect(await service.reveal(ownerId, card.id, '66666666-6666-4666-8666-666666666666', 2, 'I remembered atomicity.')).toEqual(reveal);
+    const staleReveal = await service.reveal(ownerId, card.id, '99999999-9999-4999-8999-999999999999', 2);
+    const ratings = await Promise.all([
+      service.rate(ownerId, card.id, '77777777-7777-4777-8777-777777777777', reveal.reviewId, 'GOOD'),
+      service.rate(ownerId, card.id, '77777777-7777-4777-8777-777777777777', reveal.reviewId, 'GOOD'),
+    ]);
+    expect(ratings[0]).toEqual(ratings[1]);
+    expect(ratings[0]).toMatchObject({ selfReported: true, intervalDays: 1, cardVersion: 2 });
+    const capped = await repository.queue(ownerId, 'America/Sao_Paulo', 20, 1, at);
+    expect(capped).toMatchObject({ items: [], totalDue: 1, remainingToday: 0 });
+    const revised = await service.revise(ownerId, card.id, { expectedVersion: 2, prompt: 'A transaction is all or nothing because of {{c1::Atomicity}}.' });
+    expect(revised.version).toBe(3);
+    await expect(service.rate(ownerId, card.id, 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', staleReveal.reviewId, 'GOOD')).rejects.toThrow('editado');
+    await expect(service.revise(ownerId, card.id, { expectedVersion: 2, state: 'ARCHIVED' })).rejects.toThrow('mudou');
+    const history = await service.history(ownerId, card.id);
+    expect(history.versions).toHaveLength(3);
+    expect(history.versions[1]?.prompt).toBe(active.prompt);
+    expect(history.reveals).toHaveLength(2);
+    expect(history.reviews).toHaveLength(1);
+    expect((await client.query('SELECT count(*) AS count FROM learning_evidence')).rows[0]?.count).toBe('0');
+    const requestId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+    const generated = await service.generate(ownerId, materialId, requestId, unitId, 5);
+    expect(generated.cards).toHaveLength(5);
+    expect(generated.cards.every((item) => item.state === 'DRAFT')).toBe(true);
+    expect((await service.generate(ownerId, materialId, requestId, unitId, 5)).cached).toBe(true);
+    expect(generationCalls).toBe(1);
+    await expect(service.generate(ownerId, materialId, requestId, unitId, 6)).rejects.toThrow('reutilizado');
+    await expect(service.generate(ownerId, materialId, 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', unitId, 5)).rejects.toThrow('já existe');
+    expect((await service.list(ownerId, materialId)).length).toBe(6);
+    await client.query('DELETE FROM material_units WHERE id=$1', [unitId]);
+    const orphaned = (await service.list(ownerId, materialId)).find((item) => item.id === card.id);
+    expect(orphaned).toMatchObject({ sourceAvailable: false, state: 'ARCHIVED' });
+    expect((await repository.queue(ownerId, 'UTC', 20, 50, at)).items.every((item) => item.kind !== 'CARD')).toBe(true);
+    await expect(service.revise(ownerId, card.id, { expectedVersion: 3, state: 'ACTIVE' })).rejects.toThrow('removida');
+  } finally { client.release(); }
 });
 
 integrationTest('outline corrections preserve anchors and reject stale or foreign edits', async () => {

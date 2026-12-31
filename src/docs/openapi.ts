@@ -182,9 +182,41 @@ export const openApiDocument = {
         },
       },
     },
+    '/api/sessions/{id}/guidance': {
+      get: {
+        summary: 'Read previously opened explanation guidance without generating content',
+        description: 'Owner-only, no-store read. Returns null before any guidance has been opened. Returns only hints and the worked answer already revealed for this exact saved question; unread content is never returned. No AI credits and no state changes.',
+        security: [{ bearerAuth: [] }],
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } }],
+        responses: {
+          '200': { description: 'Saved guidance or null', content: { 'application/json': { schema: { type: 'object', required: ['data'], properties: { data: { nullable: true, allOf: [{ $ref: '#/components/schemas/StudyGuidanceView' }] } } } } } },
+          '401': { description: 'Authentication required' },
+          '404': { description: 'Session unavailable or owned by another account' },
+        },
+      },
+      post: {
+        summary: 'Open a question-specific hint or explicitly reveal a worked answer',
+        description: 'Initial explanation questions only. Level 1 opens the first hint, level 2 both hints, and level 3 the worked answer, recording solutionRevealed=true. The first request generates one source-quoted guidance set through the existing QUESTION_SET_GENERATION credit budget (one credit per provider attempt); cached requests cost zero. Saved exposure only increases and is merged into subsequent explanation attempts even if the client reports independent work. The session lease serializes guidance with answer submission; on SESSION_CONFLICT reload and retry. Previously revealed guidance remains readable after approval. Synchronous response; session.updated is published through authenticated SSE after a successful request.',
+        security: [{ bearerAuth: [] }],
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } }],
+        requestBody: { required: true, content: { 'application/json': { schema: { type: 'object', additionalProperties: false, required: ['level'], properties: { level: { type: 'integer', enum: [1, 2, 3] } } } } } },
+        responses: {
+          '200': { description: 'Highest saved exposure; lower repeated requests never erase help', content: { 'application/json': { schema: { type: 'object', required: ['data'], properties: { data: { $ref: '#/components/schemas/StudyGuidanceView' } } } } } },
+          '400': { description: 'Invalid level, session ID, or unexpected fields' },
+          '401': { description: 'Authentication required' },
+          '404': { description: 'Session unavailable or owned by another account' },
+          '409': { description: 'Explanation already approved or SESSION_CONFLICT; reload before retrying' },
+          '422': { description: 'Generated guidance does not quote the saved source; no help or assessment is granted' },
+          '429': { description: 'AI credit or request limit reached' },
+          '502': { description: 'Invalid provider output; no generic guidance is substituted' },
+          '503': { description: 'Provider, credit accounting, or authentication dependency unavailable' },
+        },
+      },
+    },
     '/api/sessions/{id}/answers': {
       post: {
         summary: 'Avalia resposta inicial',
+        description: 'Previously opened hints and worked answers are merged from the server guidance record into assistance metadata. A revealed answer remains assisted even when the client omits or denies assistance; approval concerns this explanation only.',
         parameters: [
           {
             name: 'id',
@@ -339,8 +371,80 @@ export const openApiDocument = {
         responses: { '200': { description: 'Plano efetivo, vigência, créditos usados/restantes, pesos e estimativas por operação' } },
       },
     },
+    '/api/reader/materials/{materialId}/reflow': {
+      get: {
+        summary: 'Retorna o capítulo em blocos editoriais refluíveis (PDF/EPUB/MD/TXT) e eventual blueprint em cache',
+        security: [{ bearerAuth: [] }],
+        parameters: [
+          { name: 'materialId', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } },
+          { name: 'unitId', in: 'query', required: false, schema: { type: 'string', format: 'uuid' } },
+        ],
+        responses: { '200': { description: 'Blocos refluíveis, tempo estimado de leitura e blueprint em cache (0 créditos)' }, '404': { description: 'Material ou capítulo não encontrado' } },
+      },
+    },
+    '/api/reader/materials/{materialId}/blueprint': {
+      post: {
+        summary: 'Gera ou recupera do cache o Guia 3-Pass do capítulo com modelos mentais, mapa de seções e micro-checagens inline',
+        security: [{ bearerAuth: [] }],
+        parameters: [{ name: 'materialId', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } }],
+        responses: { '200': { description: 'Blueprint do capítulo (1 crédito na primeira geração; 0 em cache)' }, '422': { description: 'Capítulo sem texto suficiente' } },
+      },
+    },
+    '/api/reader/materials/{materialId}/explain-passage': {
+      post: {
+        summary: 'Explica um trecho selecionado usando apenas contexto anterior do livro (zero-spoiler) e sugere cartão de memória',
+        security: [{ bearerAuth: [] }],
+        parameters: [{ name: 'materialId', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } }],
+        responses: { '200': { description: 'Explicação simples, analogia opcional e cartão sugerido' }, '422': { description: 'Trecho curto demais' } },
+      },
+    },
+    '/api/learning/reviews/stats': {
+      get: {
+        summary: 'Métricas verificáveis de retenção de longo prazo (cartões ativos, devidos agora, revisados hoje, longo prazo >= 14d)',
+        security: [{ bearerAuth: [] }],
+        parameters: [{ name: 'timezone', in: 'query', required: false, schema: { type: 'string' } }],
+        responses: { '200': { description: 'Contagens objetivas de retenção sem pontuação artificial de domínio' } },
+      },
+    },
   },
   components: {
+    schemas: {
+      GuidancePassage: {
+        type: 'object',
+        required: ['text', 'sourceQuote'],
+        properties: {
+          text: { type: 'string' },
+          sourceQuote: { type: 'string', description: 'Verbatim quote verified against the concept source excerpt' },
+        },
+      },
+      AnswerAssistance: {
+        type: 'object',
+        required: ['assisted', 'assistanceLevel', 'hintsUsed', 'solutionRevealed'],
+        properties: {
+          assisted: { type: 'boolean' },
+          assistanceLevel: { type: 'integer', minimum: 0, maximum: 4 },
+          hintsUsed: { type: 'array', items: { type: 'string' } },
+          solutionRevealed: { type: 'boolean' },
+        },
+      },
+      StudyGuidanceView: {
+        type: 'object',
+        required: ['level', 'hints', 'workedExample', 'assistance'],
+        properties: {
+          level: { type: 'integer', enum: [1, 2, 3] },
+          hints: { type: 'array', minItems: 1, maxItems: 2, items: { $ref: '#/components/schemas/GuidancePassage' } },
+          workedExample: {
+            type: 'object', nullable: true,
+            required: ['steps', 'conclusion'],
+            properties: {
+              steps: { type: 'array', items: { $ref: '#/components/schemas/GuidancePassage' } },
+              conclusion: { type: 'string' },
+            },
+          },
+          assistance: { $ref: '#/components/schemas/AnswerAssistance' },
+        },
+      },
+    },
     securitySchemes: {
       bearerAuth: { type: 'http', scheme: 'bearer', bearerFormat: 'JWT' },
       metricsBearer: { type: 'http', scheme: 'bearer', bearerFormat: 'opaque operational token' },

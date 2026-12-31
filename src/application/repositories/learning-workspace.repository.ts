@@ -1,7 +1,7 @@
 import type { suggestNextAction } from '../domain/learning-cycle';
 import type { SupportedLocale } from '../domain/material';
 import type { TodayAction } from '../domain/today-policy';
-import type { ActivityInput, EvidenceInput, FocusedDrillContext, GoalInput, GoalUpdate, ObjectiveQuestionRecord, OutlineEdit, PlanInput, PlanUpdate, RelationInput, SuggestionDecision, TaskInput, TaskUpdate } from '../contracts/learning-workspace.service';
+import type { ActivityInput, ConceptVisibility, ConceptVisibilityDecision, EvidenceInput, FocusedDrillContext, GoalInput, GoalUpdate, ObjectiveQuestionRecord, OutlineEdit, PlanInput, PlanUpdate, RelationInput, SuggestionDecision, TaskInput, TaskUpdate } from '../contracts/learning-workspace.service';
 
 export interface ActivityOutcome {
   event: { id: string; request_id: string | null };
@@ -40,6 +40,9 @@ export type ActivityClaim =
   | { kind: 'CLAIMED'; leaseToken: string };
 
 export interface LearningWorkspaceRepository {
+  conceptVisibility(ownerId: string, materialId: string): Promise<ConceptVisibility>;
+  hiddenConceptIds(ownerId: string): Promise<Set<string>>;
+  setConceptVisibility(ownerId: string, conceptId: string, hidden: boolean): Promise<ConceptVisibilityDecision>;
   outline(ownerId: string, materialId: string): Promise<unknown>;
   questionBank(ownerId: string, materialId: string): Promise<ObjectiveQuestionRecord[]>;
   focusedDrillContext(ownerId: string, materialId: string, conceptId?: string): Promise<FocusedDrillContext>;

@@ -4,7 +4,7 @@ import type { EvidenceActivity, EvidenceStatus } from '../domain/learning-cycle'
 import type { MaterialKind, MaterialOutlineUnit, MaterialSummary, StudyMaterial, SupportedLocale } from '../domain/material';
 import type { PracticeProject } from '../domain/practice-project';
 import type { AiUsageEvent } from '../ports/llm.gateway';
-import type { QuestionBundle } from '../domain/assessment';
+import type { GuidanceLevel, QuestionBundle, StudyGuidance } from '../domain/assessment';
 
 export type AiUsageSummary = {
   totalRequests: number;
@@ -32,6 +32,10 @@ export type AiUsageSummary = {
 type Awaitable<T> = T | Promise<T>;
 
 export interface MasterMeRepository {
+  findStudyGuidance(inputHash: string): Awaitable<StudyGuidance | undefined>;
+  saveStudyGuidance(materialId: string, inputHash: string, guidance: StudyGuidance): Awaitable<void>;
+  findStudyGuidanceUse(inputHash: string): Awaitable<GuidanceLevel | undefined>;
+  recordStudyGuidanceUse(materialId: string, inputHash: string, level: GuidanceLevel): Awaitable<GuidanceLevel>;
   saveMaterial(material: StudyMaterial, ownerId: string): Awaitable<void>;
   findMaterial(id: string): Awaitable<StudyMaterial | undefined>;
   findMaterialOutline(id: string): Awaitable<MaterialOutlineUnit[]>;
@@ -52,6 +56,7 @@ export interface MasterMeRepository {
   conceptBelongsToOwner(conceptId: string, ownerId: string): Awaitable<boolean>;
   findConceptsByMaterial(materialId: string): Awaitable<Concept[]>;
   findAllConceptsByMaterial(materialId: string): Awaitable<Concept[]>;
+  findHiddenConceptIds(materialId: string): Awaitable<Set<string>>;
   findRecentLearningGaps(conceptIds: string[]): Awaitable<Array<{ conceptId: string; activityType: string; diagnosis: string; createdAt: string }>>;
   scheduleReview(input: {
     conceptId: string;

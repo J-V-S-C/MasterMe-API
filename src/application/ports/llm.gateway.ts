@@ -4,7 +4,7 @@ import type { PrioritizedConcept, PracticeProjectContent } from '../domain/pract
 import type { Evaluation, EdgeCaseChallenge, IsomorphicProblem } from '../domain/assessment';
 import type { MaterialOutlineUnit, StudyMaterial, SupportedLocale } from '../domain/material';
 import type { AiOperation } from '../domain/billing';
-import type { QuestionBundle } from '../domain/assessment';
+import type { QuestionBundle, StudyGuidance } from '../domain/assessment';
 
 export type AiUsageEvent = {
   operation: AiOperation;
@@ -30,6 +30,7 @@ export type ExtractionProgress = {
 };
 
 export interface MasterMeLlmGateway {
+  generateStudyGuidance(concept: Concept, question: MasterMeQuestion): Promise<StudyGuidance>;
   generateQuestionBundle(concept: Concept, variant?: number, locale?: SupportedLocale): Promise<QuestionBundle>;
   extractKnowledge(
     material: StudyMaterial,

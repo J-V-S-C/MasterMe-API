@@ -6,6 +6,7 @@ import { createApp } from '../../../../server';
 import { MasterMeController } from '../../controllers/masterme.controller';
 import { IngestionController } from '../../controllers/ingestion.controller';
 import { testSecurity } from './test-security';
+import { makePdf } from '../../../../scripts/generate-phase2-pdfs';
 
 const withUploadServer = async (
   run: (baseUrl: string) => Promise<void>,
@@ -96,9 +97,9 @@ describe('multipart upload guardrails', () => {
   });
 });
 
-test('original PDF route validates the id and serves only the requested PDF bytes', async () => {
+test('original PDF route serves every byte of a 500-page book', async () => {
   const requested: string[] = [];
-  const bytes = Buffer.from('%PDF-1.4\nsource');
+  const bytes = makePdf(Array.from({ length: 500 }, (_, index) => ({ lines: [`Original page ${index + 1}`] })), false);
   await withUploadServer(async (baseUrl) => {
     const invalid = await fetch(`${baseUrl}/api/materials/not-a-uuid/file`);
     expect(invalid.status).toBe(400);
@@ -106,7 +107,7 @@ test('original PDF route validates the id and serves only the requested PDF byte
     expect(valid.status).toBe(200);
     expect(valid.headers.get('content-type')).toContain('application/pdf');
     expect(valid.headers.get('cache-control')).toContain('no-store');
-    expect(Buffer.from(await valid.arrayBuffer())).toEqual(bytes);
+    expect(Buffer.from(await valid.arrayBuffer()).equals(bytes)).toBe(true);
     expect(requested).toEqual(['22222222-2222-4222-8222-222222222222:11111111-1111-4111-8111-111111111111']);
   }, undefined, async (id, ownerId) => { requested.push(`${id}:${ownerId}`); return bytes; });
 });

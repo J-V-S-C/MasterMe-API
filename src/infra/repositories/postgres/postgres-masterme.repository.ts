@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { Pool } from 'pg';
 import { z } from 'zod';
 import type { Concept, ConceptConfidence, ConceptRelation } from '../../../application/domain/concept';
-import type { AnswerAssistance, Evaluation, IsomorphicProblem, StudySession } from '../../../application/domain/assessment';
+import type { AnswerAssistance, Evaluation, GuidanceLevel, IsomorphicProblem, StudyGuidance, StudySession } from '../../../application/domain/assessment';
 import type { EvidenceActivity, EvidenceStatus } from '../../../application/domain/learning-cycle';
 import { decideReview } from '../../../application/domain/review-policy';
 import type { MaterialKind, MaterialOutlineUnit, MaterialSummary, StudyMaterial, SupportedLocale } from '../../../application/domain/material';
@@ -23,12 +23,48 @@ import type {
   MasterMeRepository,
 } from '../../../application/repositories/masterme.repository';
 import { ConflictError } from '../../../application/errors';
-import { QuestionBundleSchema, type QuestionBundle } from '../../../schemas/llm.schema';
+import { QuestionBundleSchema, StudyGuidanceSchema, StudyGuidanceUseSchema, type QuestionBundle } from '../../../schemas/llm.schema';
+import { hiddenConceptIds } from '../../../application/domain/concept-visibility';
+import type { VisibilityConcept, VisibilitySection } from '../../../application/domain/concept-visibility';
 
 const DatabaseDateSchema = z.coerce.date();
 
 export class PostgresMasterMeRepository implements MasterMeRepository {
   public constructor(private readonly pool: Pool) {}
+
+  public async findHiddenConceptIds(materialId: string): Promise<Set<string>> {
+    const [concepts, sections, preferences] = await Promise.all([
+      this.pool.query<VisibilityConcept>('SELECT id,name,source_offset AS "sourceOffset",visibility_key AS "visibilityKey" FROM concepts WHERE material_id=$1', [materialId]),
+      this.pool.query<VisibilitySection>('SELECT title,original_title AS "originalTitle",level,start_offset AS "startOffset" FROM material_units WHERE material_id=$1 ORDER BY start_offset', [materialId]),
+      this.pool.query<{ visibility_key: string }>('SELECT p.visibility_key FROM concept_visibility_preferences p JOIN study_materials m ON m.id=p.material_id AND m.owner_id=p.owner_id WHERE p.material_id=$1 AND p.hidden=true', [materialId]),
+    ]);
+    return new Set(hiddenConceptIds(concepts.rows, sections.rows, new Set(preferences.rows.map((preference) => preference.visibility_key))));
+  }
+
+  public async findStudyGuidance(inputHash: string): Promise<StudyGuidance | undefined> {
+    const result = await this.pool.query("SELECT payload FROM generated_artifacts WHERE kind='STUDY_GUIDANCE' AND input_hash=$1", [inputHash]);
+    return result.rows[0] ? StudyGuidanceSchema.parse(result.rows[0].payload) : undefined;
+  }
+
+  public async saveStudyGuidance(materialId: string, inputHash: string, guidance: StudyGuidance): Promise<void> {
+    await this.pool.query("INSERT INTO generated_artifacts (material_id,kind,input_hash,payload) VALUES ($1,'STUDY_GUIDANCE',$2,$3) ON CONFLICT (kind,input_hash) DO NOTHING", [materialId, inputHash, JSON.stringify(guidance)]);
+  }
+
+  public async findStudyGuidanceUse(inputHash: string): Promise<GuidanceLevel | undefined> {
+    const result = await this.pool.query("SELECT payload FROM generated_artifacts WHERE kind='STUDY_GUIDANCE_USE' AND input_hash=$1", [inputHash]);
+    return result.rows[0] ? StudyGuidanceUseSchema.parse(result.rows[0].payload).level : undefined;
+  }
+
+  public async recordStudyGuidanceUse(materialId: string, inputHash: string, level: GuidanceLevel): Promise<GuidanceLevel> {
+    const result = await this.pool.query(`
+      INSERT INTO generated_artifacts (material_id,kind,input_hash,payload)
+      VALUES ($1,'STUDY_GUIDANCE_USE',$2,jsonb_build_object('level',$3::int))
+      ON CONFLICT (kind,input_hash) DO UPDATE SET
+        payload=jsonb_build_object('level',GREATEST((generated_artifacts.payload->>'level')::int,$3::int))
+      RETURNING payload
+    `, [materialId, inputHash, level]);
+    return StudyGuidanceUseSchema.parse(result.rows[0]?.payload).level;
+  }
 
   public async conceptBelongsToOwner(conceptId: string, ownerId: string): Promise<boolean> {
     const result = await this.pool.query(
@@ -302,17 +338,22 @@ export class PostgresMasterMeRepository implements MasterMeRepository {
     assistance: AnswerAssistance;
     at: Date;
   }): Promise<void> {
-    const concept = await this.pool.query(
-      `SELECT c.material_id, m.owner_id, rs.interval_days, rs.review_count
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [`objective-review:${input.conceptId}`]);
+      const concept = await client.query(
+      `SELECT c.material_id, m.owner_id, rs.interval_days, rs.review_count, rs.due_at, o.id AS objective_id
          FROM concepts c
          JOIN study_materials m ON m.id=c.material_id
+         LEFT JOIN learning_objectives o ON o.concept_id=c.id
          LEFT JOIN review_schedules rs
            ON rs.owner_id=m.owner_id AND rs.concept_id=c.id AND rs.activity_type='RETENTION'
         WHERE c.id=$1`,
       [input.conceptId],
     );
     const row = concept.rows[0];
-    if (!row) return;
+    if (!row) { await client.query('COMMIT'); return; }
     const decision = decideReview({
       status: input.status,
       activityType: input.activityType,
@@ -324,22 +365,30 @@ export class PostgresMasterMeRepository implements MasterMeRepository {
         : {
             intervalDays: Number(row.interval_days),
             reviewCount: Number(row.review_count ?? 0),
+            dueAt: DatabaseDateSchema.parse(row.due_at),
           },
     });
-    if (!decision) return;
+    if (!decision) { await client.query('COMMIT'); return; }
     const id = randomUUID();
-    await this.pool.query(
+    await client.query(
       `INSERT INTO review_schedules
-         (id,owner_id,material_id,concept_id,activity_type,due_at,interval_days,review_count,status,updated_at)
-       VALUES ($1,$2,$3,$4,'RETENTION',$5,$6,$7,'SCHEDULED',now())
+         (id,owner_id,material_id,concept_id,activity_type,due_at,interval_days,review_count,status,updated_at,objective_id,policy_version)
+       VALUES ($1,$2,$3,$4,'RETENTION',$5,$6,$7,'SCHEDULED',now(),$8,'objective-review-v1')
        ON CONFLICT (owner_id,concept_id,activity_type) DO UPDATE SET
          due_at=EXCLUDED.due_at,
          interval_days=EXCLUDED.interval_days,
          review_count=EXCLUDED.review_count,
+         objective_id=COALESCE(EXCLUDED.objective_id,review_schedules.objective_id),
+         policy_version='objective-review-v1',
          status='SCHEDULED',
          updated_at=now()`,
-      [id, row.owner_id, row.material_id, input.conceptId, decision.dueAt, decision.intervalDays, decision.reviewCount],
+      [id, row.owner_id, row.material_id, input.conceptId, decision.dueAt, decision.intervalDays, decision.reviewCount, row.objective_id],
     );
+      await client.query('COMMIT');
+    } catch (error: unknown) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally { client.release(); }
   }
   public async saveSession(session: StudySession): Promise<void> {
     await this.pool.query(

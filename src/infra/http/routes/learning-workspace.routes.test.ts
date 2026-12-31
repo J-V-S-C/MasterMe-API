@@ -4,6 +4,7 @@ import type { Server } from 'node:http';
 import type { LearningWorkspaceService } from '../../../application/services/learning-workspace.service';
 import { AppError } from '../../../application/errors';
 import { errorHandler } from '../../../middleware/error-handler';
+import { resetRateLimitsForTests } from '../../../middleware/rate-limit';
 import { LearningWorkspaceController } from '../../controllers/learning-workspace.controller';
 import { createLearningWorkspaceRouter } from './learning-workspace.routes';
 
@@ -22,6 +23,7 @@ const withServer = async (
   run: (baseUrl: string) => Promise<void>,
   authenticateRequest: RequestHandler = authenticated,
 ): Promise<void> => {
+  resetRateLimitsForTests();
   const app = express();
   app.use(express.json());
   app.use('/api/learning', createLearningWorkspaceRouter(
@@ -49,6 +51,22 @@ const json = (method: string, body: object): RequestInit => ({
 });
 
 describe('learning workspace routes', () => {
+  test('reads owner-scoped concept visibility and validates hide/restore before persistence', async () => {
+    const calls: unknown[][] = [];
+    await withServer({
+      conceptVisibility: async (owner, material) => { calls.push(['read', owner, material]); return { hiddenConceptIds: [requestId] }; },
+      setConceptVisibility: async (owner, concept, hidden) => { calls.push(['write', owner, concept, hidden]); return { conceptId: concept, hidden }; },
+    }, async (baseUrl) => {
+      const read = await fetch(`${baseUrl}/materials/${materialId}/concept-visibility`);
+      expect(await read.json()).toEqual({ data: { hiddenConceptIds: [requestId] } });
+      const path = `${baseUrl}/concepts/${requestId}/visibility`;
+      expect((await fetch(path, json('PATCH', { hidden: 'true' }))).status).toBe(400);
+      expect((await fetch(path, json('PATCH', { hidden: true, ownerId: materialId }))).status).toBe(400);
+      expect((await fetch(path, json('PATCH', { hidden: true }))).status).toBe(200);
+      expect((await fetch(path, json('PATCH', { hidden: false }))).status).toBe(200);
+      expect(calls).toEqual([['read', ownerId, materialId], ['write', ownerId, requestId, true], ['write', ownerId, requestId, false]]);
+    });
+  });
   test('validates Today availability and forwards the account and timezone', async () => {
     const calls: unknown[][] = [];
     await withServer({

@@ -16,6 +16,7 @@ export const OutlinePatch = z.object({
 export const ReadingPosition = z.object({ offset: z.number().int().min(0) });
 export const ShelfMaterial = z.object({ id: z.uuid(), materialId: z.uuid() });
 export const ConceptId = z.object({ conceptId: z.uuid() });
+export const ConceptVisibilityPatch = z.object({ hidden: z.boolean() }).strict();
 export const Name = z.object({ name: z.string().trim().min(1).max(80) });
 export const Card = z.object({ note: z.string().max(3000) });
 export const Goal = z.object({
@@ -70,6 +71,9 @@ export const TaskPatch = z
     materialId: z.uuid().nullable().optional(),
     conceptId: z.uuid().nullable().optional(),
     projectId: z.uuid().nullable().optional(),
+    unitId: z.uuid().nullable().optional(),
+    reviewId: z.uuid().nullable().optional(),
+    expectedRevision: z.number().int().positive().optional(),
     durationMinutes: z.number().int().min(1).max(480).nullable().optional(),
     scheduledAt: z.iso.datetime({ offset: true }).nullable().optional(),
     status: z.enum(['PENDING', 'IN_PROGRESS', 'DONE', 'REMOVED']).optional(),

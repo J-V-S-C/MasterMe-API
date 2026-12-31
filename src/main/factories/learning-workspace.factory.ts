@@ -11,5 +11,5 @@ export function makeLearningWorkspaceFactory(pool: Pool, gateway: GeminiMasterMe
   const repository = new PrismaLearningWorkspaceRepository(new PrismaClient({ adapter: new PrismaPg(pool) }));
   const service = new LearningWorkspaceService(repository, gateway, questions);
   const controller = new LearningWorkspaceController(service);
-  return { service, controller };
+  return { service, controller, repository };
 }

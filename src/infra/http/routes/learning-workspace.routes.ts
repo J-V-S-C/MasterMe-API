@@ -1,5 +1,5 @@
 import { Router, type RequestHandler } from 'express';
-import { Id, MaterialId, OutlinePatch, ReadingPosition, ShelfMaterial, ConceptId, Name, Card, Goal, GoalPatch, Plan, PlanPatch, PlanTaskOrder, TaskBoardOrder, Task, TaskPatch, Relation, Evidence, ActivityAnswer, ActivityPromptQuery, FocusedDrillQuery, Decision, Contestation, DeskQuery, TodayQuery, ReviewReminder, Availability } from '../../../schemas/learning-workspace.schema';
+import { Id, MaterialId, OutlinePatch, ReadingPosition, ShelfMaterial, ConceptId, ConceptVisibilityPatch, Name, Card, Goal, GoalPatch, Plan, PlanPatch, PlanTaskOrder, TaskBoardOrder, Task, TaskPatch, Relation, Evidence, ActivityAnswer, ActivityPromptQuery, FocusedDrillQuery, Decision, Contestation, DeskQuery, TodayQuery, ReviewReminder, Availability } from '../../../schemas/learning-workspace.schema';
 import { authenticate } from '../../../middleware/authenticate';
 import { bindAiUsageOwner } from '../../../middleware/ai-usage-context';
 import { aiBurstRateLimit } from '../../../middleware/rate-limit';
@@ -19,6 +19,8 @@ export function createLearningWorkspaceRouter(
 ): Router {
   const router = Router();
   router.use(authenticateRequest, bindAiUsageOwner);
+  router.get('/materials/:materialId/concept-visibility', validateRequest({ params: MaterialId }), asyncRoute(controller.conceptVisibility));
+  router.patch('/concepts/:conceptId/visibility', validateRequest({ params: ConceptId, body: ConceptVisibilityPatch }), asyncRoute(controller.setConceptVisibility));
   router.post('/concepts/:conceptId/activity-prompts', aiBurstRateLimit, validateRequest({ params: ConceptId, query: ActivityPromptQuery }), asyncRoute(controller.activityPrompts));
   router.get('/materials/:materialId/questions', validateRequest({ params: MaterialId }), asyncRoute(controller.questionBank));
   router.post('/materials/:materialId/drill', aiBurstRateLimit, validateRequest({ params: MaterialId, query: FocusedDrillQuery }), asyncRoute(controller.focusedDrill));

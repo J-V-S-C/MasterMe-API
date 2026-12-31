@@ -16,7 +16,7 @@ export interface StudyMaterial {
   content: string;
   locale: SupportedLocale;
   createdAt: string;
-  sourceType?: 'TEXT' | 'PDF' | 'MARKDOWN' | 'TXT';
+  sourceType?: 'TEXT' | 'PDF' | 'EPUB' | 'MARKDOWN' | 'TXT';
   materialKind?: MaterialKind;
 }
 export type MaterialSummary = Omit<StudyMaterial, 'content'>;

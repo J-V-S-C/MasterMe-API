@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { Concept } from '../domain/concept';
 import type { MasterMeQuestion } from '../domain/assessment';
-import type { EdgeCaseChallenge, Evaluation, IsomorphicProblem } from '../domain/assessment';
+import type { EdgeCaseChallenge, Evaluation, IsomorphicProblem, StudyGuidance } from '../domain/assessment';
 import type { PracticeProjectContent } from '../domain/practice-project';
 import type { StudyMaterial, SupportedLocale } from '../domain/material';
 import type { MaterialOutlineUnit } from '../domain/material';
@@ -18,6 +18,23 @@ const passed: Evaluation = {
 };
 
 class FakeLlm implements MasterMeLlmGateway {
+  public guidanceCalls = 0;
+  public guidanceGate: Promise<void> | undefined;
+  public guidanceOverride: StudyGuidance | undefined;
+  public async generateStudyGuidance(concept: Concept, _question: MasterMeQuestion): Promise<StudyGuidance> {
+    this.guidanceCalls++;
+    await this.guidanceGate;
+    return this.guidanceOverride ?? {
+      hints: [
+        { text: 'Identifique o papel da abstração no trecho.', sourceQuote: concept.sourceExcerpt },
+        { text: 'Relacione esse papel à regra que depende dela.', sourceQuote: concept.sourceExcerpt },
+      ],
+      workedExample: {
+        steps: [{ text: 'A regra depende do contrato descrito no trecho.', sourceQuote: concept.sourceExcerpt }],
+        conclusion: 'O contrato permite separar a regra dos detalhes citados.',
+      },
+    };
+  }
   public questionBundles = 0;
   public questionLocales: Array<SupportedLocale | undefined> = [];
   public async generateQuestionBundle(concept: Concept, _variant = 0, locale?: SupportedLocale) {
@@ -158,8 +175,7 @@ class FakeLlm implements MasterMeLlmGateway {
   }
 }
 
-const setup = async () => {
-  const repository = new InMemoryMasterMeRepository();
+const setup = async (repository = new InMemoryMasterMeRepository()) => {
   const llm = new FakeLlm();
   const service = new MasterMeService(repository, llm);
   const material = await service.createMaterial(
@@ -171,10 +187,123 @@ const setup = async () => {
     '00000000-0000-0000-0000-000000000001',
   );
   const concepts = await service.extractConcepts(material.id);
-  return { service, llm, material, concepts };
+  return { service, llm, material, concepts, repository };
 };
 
+describe('MasterMeService — progressive source-grounded help', () => {
+  const ownerId = '00000000-0000-0000-0000-000000000001';
+
+  test('legacy sessions stay independent when no guidance is requested', async () => {
+    const { service, llm, concepts } = await setup();
+    const session = await service.startSession(concepts[0]!.id);
+    expect(await service.getStudyGuidance(session.id, ownerId)).toBeNull();
+    expect(llm.guidanceCalls).toBe(0);
+    const answered = await service.evaluateInitialAnswer(session.id, 'Minha explicação independente.');
+    expect(answered.attempts[0]).toMatchObject({ assisted: false, assistanceLevel: 0, hintsUsed: [], solutionRevealed: false });
+    expect(answered.question).toEqual(session.question);
+  });
+
+  test('progressively reveals saved help without leaking later hints or the worked answer', async () => {
+    const { service, llm, concepts } = await setup();
+    const session = await service.startSession(concepts[0]!.id);
+    const first = await service.revealStudyGuidance(session.id, ownerId, 1);
+    expect(first).toMatchObject({ level: 1, workedExample: null, assistance: { assisted: true, assistanceLevel: 1, solutionRevealed: false } });
+    expect(first.hints).toHaveLength(1);
+    const revealedVersion = (await service.getSession(session.id)).version;
+    expect(await service.revealStudyGuidance(session.id, ownerId, 1)).toEqual(first);
+    expect((await service.getSession(session.id)).version).toBe(revealedVersion);
+    const second = await service.revealStudyGuidance(session.id, ownerId, 2);
+    expect(second.hints).toHaveLength(2);
+    expect(second.workedExample).toBeNull();
+    const worked = await service.revealStudyGuidance(session.id, ownerId, 3);
+    expect(worked.workedExample?.steps).toHaveLength(1);
+    expect(worked.assistance).toMatchObject({ assisted: true, assistanceLevel: 4, solutionRevealed: true });
+    expect(await service.revealStudyGuidance(session.id, ownerId, 1)).toEqual(worked);
+    expect(await service.getStudyGuidance(session.id, ownerId)).toEqual(worked);
+    expect(llm.guidanceCalls).toBe(1);
+    expect((await service.getSession(session.id)).question).toEqual(session.question);
+  });
+
+  test('server exposure survives refresh and cannot be overridden by independent client flags', async () => {
+    const { service, llm, concepts, repository } = await setup();
+    const session = await service.startSession(concepts[0]!.id);
+    await service.revealStudyGuidance(session.id, ownerId, 3);
+    const reopened = new MasterMeService(repository, llm);
+    const answered = await reopened.evaluateInitialAnswer(session.id, 'A regra usa uma abstração para separar os detalhes.', {
+      assisted: false, assistanceLevel: 0, hintsUsed: [], solutionRevealed: false,
+    });
+    expect(answered.attempts[0]).toMatchObject({ assisted: true, assistanceLevel: 4, solutionRevealed: true });
+    expect(answered.attempts[0]?.hintsUsed).toContain('study-guidance-v1:worked-answer');
+    expect(await reopened.getStudyGuidance(session.id, ownerId)).toMatchObject({ level: 3 });
+    await expect(reopened.revealStudyGuidance(session.id, ownerId, 3)).rejects.toThrow('não aceita');
+  });
+
+  test('denies another account before generation or reading saved guidance', async () => {
+    const { service, llm, concepts } = await setup();
+    const session = await service.startSession(concepts[0]!.id);
+    const other = '00000000-0000-0000-0000-000000000002';
+    await expect(service.getStudyGuidance(session.id, other)).rejects.toThrow('Sessão');
+    await expect(service.revealStudyGuidance(session.id, other, 1)).rejects.toThrow('Sessão');
+    expect(llm.guidanceCalls).toBe(0);
+  });
+
+  test('localizing a concept does not clear exposure for its unchanged saved question', async () => {
+    const { service, concepts } = await setup();
+    const session = await service.startSession(concepts[0]!.id);
+    const exposed = await service.revealStudyGuidance(session.id, ownerId, 3);
+    await service.localizeMaterial(concepts[0]!.materialId, 'en-US');
+    expect(await service.getStudyGuidance(session.id, ownerId)).toEqual(exposed);
+    const answered = await service.evaluateInitialAnswer(session.id, 'The rule depends on its abstraction.');
+    expect(answered.attempts[0]).toMatchObject({ assisted: true, assistanceLevel: 4, solutionRevealed: true });
+  });
+
+  test('invalid source quotations fail visibly and leave no exposed help', async () => {
+    const { service, llm, concepts } = await setup();
+    const session = await service.startSession(concepts[0]!.id);
+    llm.guidanceOverride = {
+      hints: [{ text: 'An unsupported hint.', sourceQuote: 'This quotation is absent.' }, { text: 'Another hint.', sourceQuote: concepts[0]!.sourceExcerpt }],
+      workedExample: { steps: [{ text: 'A step.', sourceQuote: concepts[0]!.sourceExcerpt }], conclusion: 'A conclusion.' },
+    };
+    await expect(service.revealStudyGuidance(session.id, ownerId, 1)).rejects.toThrow('apoio');
+    expect(await service.getStudyGuidance(session.id, ownerId)).toBeNull();
+    expect((await service.getSession(session.id)).attempts).toHaveLength(0);
+    llm.guidanceOverride = undefined;
+    expect(await service.revealStudyGuidance(session.id, ownerId, 1)).toMatchObject({ level: 1 });
+  });
+
+  test('exposure remains conservative if session completion fails after help is saved', async () => {
+    class FailedCompletionRepository extends InMemoryMasterMeRepository {
+      public failNext = true;
+      public override completeSessionOperation(...args: Parameters<InMemoryMasterMeRepository['completeSessionOperation']>): boolean {
+        if (this.failNext) { this.failNext = false; return false; }
+        return super.completeSessionOperation(...args);
+      }
+    }
+    const { service, concepts } = await setup(new FailedCompletionRepository());
+    const session = await service.startSession(concepts[0]!.id);
+    await expect(service.revealStudyGuidance(session.id, ownerId, 3)).rejects.toThrow('sessão foi atualizada');
+    const answered = await service.evaluateInitialAnswer(session.id, 'A regra depende do contrato.');
+    expect(answered.attempts[0]).toMatchObject({ assisted: true, solutionRevealed: true });
+  });
+});
+
 describe('MasterMeService — free journey', () => {
+  test('automatic project focus honors server preferences while explicit manual selection remains available', async () => {
+    class VisibilityRepository extends InMemoryMasterMeRepository {
+      public hidden = new Set<string>();
+      public override findHiddenConceptIds(): Set<string> { return this.hidden; }
+    }
+    const repository = new VisibilityRepository();
+    const { service, material, concepts } = await setup(repository);
+    const hidden = concepts[0]!.id;
+    repository.hidden.add(hidden);
+    const automatic = await service.getPracticeFocus(material.id, { focusMode: 'OVERVIEW' });
+    expect(automatic.priorities.map((item) => item.conceptId)).not.toContain(hidden);
+    const manual = await service.getPracticeFocus(material.id, { focusMode: 'MANUAL', conceptIds: [hidden] });
+    expect(manual.priorities.map((item) => item.conceptId)).toEqual([hidden]);
+    expect((await service.getConcepts(material.id)).map((item) => item.id)).toContain(hidden);
+  });
+
   test('practice focus excludes hidden concepts without deleting their history', async () => {
     const { service, material, concepts } = await setup();
     const hidden = concepts[0]!.id;

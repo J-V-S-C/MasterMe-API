@@ -1,5 +1,5 @@
 import type { Concept, ConceptConfidence, ConceptRelation } from '../../../application/domain/concept';
-import type { AnswerAssistance, Evaluation, IsomorphicProblem, StudySession } from '../../../application/domain/assessment';
+import type { AnswerAssistance, Evaluation, GuidanceLevel, IsomorphicProblem, StudyGuidance, StudySession } from '../../../application/domain/assessment';
 import type { EvidenceActivity, EvidenceStatus } from '../../../application/domain/learning-cycle';
 import { decideReview } from '../../../application/domain/review-policy';
 import type { MaterialKind, MaterialOutlineUnit, MaterialSummary, StudyMaterial, SupportedLocale } from '../../../application/domain/material';
@@ -18,6 +18,32 @@ export class InMemoryMasterMeRepository implements MasterMeRepository {
   private readonly evaluations = new Map<string, Evaluation>();
   private readonly isomorphicProblems = new Map<string, IsomorphicProblem>();
   private readonly questionBundles = new Map<string, QuestionBundle>();
+
+  public findHiddenConceptIds(_materialId: string): Set<string> {
+    return new Set();
+  }
+  private readonly studyGuidance = new Map<string, StudyGuidance>();
+  private readonly studyGuidanceUse = new Map<string, GuidanceLevel>();
+
+  public findStudyGuidance(inputHash: string): StudyGuidance | undefined {
+    const guidance = this.studyGuidance.get(inputHash);
+    return guidance ? structuredClone(guidance) : undefined;
+  }
+
+  public saveStudyGuidance(_materialId: string, inputHash: string, guidance: StudyGuidance): void {
+    if (!this.studyGuidance.has(inputHash)) this.studyGuidance.set(inputHash, structuredClone(guidance));
+  }
+
+  public findStudyGuidanceUse(inputHash: string): GuidanceLevel | undefined {
+    return this.studyGuidanceUse.get(inputHash);
+  }
+
+  public recordStudyGuidanceUse(_materialId: string, inputHash: string, level: GuidanceLevel): GuidanceLevel {
+    const previous = this.studyGuidanceUse.get(inputHash);
+    const next = previous && previous > level ? previous : level;
+    this.studyGuidanceUse.set(inputHash, next);
+    return next;
+  }
 
   public conceptBelongsToOwner(conceptId: string, ownerId: string): boolean {
     const concept = this.concepts.get(conceptId);

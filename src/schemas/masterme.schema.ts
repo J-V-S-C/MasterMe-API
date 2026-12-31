@@ -11,7 +11,7 @@ export const MaterialSchema = z.object({
   content: z.string().min(1),
   locale: SupportedLocaleSchema.default('pt-BR'),
   createdAt: z.string().datetime(),
-  sourceType: z.enum(['TEXT', 'PDF', 'MARKDOWN', 'TXT']).optional(),
+  sourceType: z.enum(['TEXT', 'PDF', 'EPUB', 'MARKDOWN', 'TXT']).optional(),
   materialKind: MaterialKindSchema.optional(),
 });
 export const MaterialSummarySchema = MaterialSchema.omit({ content: true });

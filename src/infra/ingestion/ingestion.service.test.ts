@@ -292,30 +292,35 @@ describe('upload guardrails', () => {
   }, 90_000);
 
   test('PDF at the page limit remains readable within the parser bounds', async () => {
-    const text = await extractPdfText(makePdf(Array.from({ length: MAX_PDF_PAGES }, () => ({ lines: ['Plain PDF text for testing'] })), false));
-    expect(text).toContain('Plain PDF text for testing');
+    const text = await extractPdfText(makePdf(Array.from({ length: MAX_PDF_PAGES }, (_, page) => ({
+      lines: [
+        `Header ${page}`,
+        `Subheader ${page}`,
+        `Chapter body content for unit ${page}.`,
+        `Additional paragraph for unit ${page}.`,
+        `Footer top ${page}`,
+        `Footer ${page}`,
+      ],
+    })), false));
+    expect(text).toContain('Chapter body content for unit');
   }, 90_000);
 
   test('PDF extraction accepts more than 500,000 characters', async () => {
-    const pdf = makePdf(Array.from({ length: 600 }, (_, page) => ({
-      lines: Array.from({ length: 10 }, (_, line) =>
+    const pdf = makePdf(Array.from({ length: 800 }, (_, page) => ({
+      lines: Array.from({ length: 20 }, (_, line) =>
         `Section ${page} line ${line} ${'technical content '.repeat(5)}`),
     })), false);
     const text = await extractPdfText(pdf);
     expect(text.length).toBeGreaterThan(MAX_MATERIAL_LENGTH);
+    expect(text).toContain('Section 799 line 17');
   }, 90_000);
-
-  test('PDF at the page limit remains readable within the parser bounds', async () => {
-    const text = await extractPdfText(makePdf(Array.from({ length: MAX_PDF_PAGES }, () => ({ lines: ['Plain PDF text for testing'] })), false));
-    expect(text).toContain('Plain PDF text for testing');
-  }, 15_000);
 
   test('database rollback removes the file and does not commit a partial event', async () => {
     const statements: string[] = [];
     const client = {
       query: async (sql: string) => {
         statements.push(sql);
-        if (sql.startsWith('INSERT INTO processing_jobs'))
+        if (sql.startsWith('INSERT INTO material_units'))
           throw new Error('database unavailable');
         return { rows: [], rowCount: 1 };
       },
@@ -435,7 +440,7 @@ describe('upload guardrails', () => {
         'pt-BR',
         '00000000-0000-4000-8000-000000000001',
       ),
-    ).resolves.toMatchObject({ title: 'Material', status: 'PENDING' });
+    ).resolves.toMatchObject({ title: 'Material', status: 'READY' });
 
     expect(remove).not.toHaveBeenCalled();
     expect(releases).toEqual([true]);
@@ -474,7 +479,7 @@ describe('upload guardrails', () => {
     ).toBe(true);
     expect(insertedValues[0]?.at(-1)).toBe('TEXT');
     expect(
-      statements.some((sql) => sql.startsWith('INSERT INTO processing_jobs')),
+      statements.some((sql) => sql.startsWith('INSERT INTO material_units')),
     ).toBe(true);
     expect(statements.some((sql) => sql.includes('activity_events'))).toBe(
       true,
